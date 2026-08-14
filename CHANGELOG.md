@@ -4,6 +4,16 @@ Todas as mudanças notáveis do módulo são documentadas aqui.
 
 ---
 
+## [Não lançado]
+
+### Adicionado
+
+- **Vínculo de efeitos da Magia Sustentada** — os efeitos aplicados nos alvos pelo botão de efeito do card da magia (`.chat-apply-ae`) passam a ser carimbados com o UUID do efeito `Sustentando: X` do conjurador. Ao encerrar o sustento por qualquer caminho (botão "Encerrar", PM insuficiente no início do turno, erro ao gastar PM, ou apagar o efeito direto na ficha), todos os efeitos vinculados são removidos dos alvos e o chat lista token + efeito removido. A varredura cobre atores do mundo e tokens não-linkados de todas as cenas. A remoção roda apenas no cliente do GM ativo (`game.user.isActiveGM`), evitando delete duplicado com múltiplos GMs.
+
+- **Magia Sustentada — Remover efeitos dos alvos ao encerrar** — nova checkbox nas configurações (padrão ligada) para ativar/desativar o vínculo. Aparece recuada abaixo de "Mostrar Contador de Sustento de Magia para os Jogadores?".
+
+---
+
 ## [0.4.0] — 2026-04-25
 
 ### Adicionado

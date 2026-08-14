@@ -89,6 +89,12 @@
   font-size: 0.9em;
 }
 
+.t20-sustain-prompt .t20-sustain-removed {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+
 .t20-sustain-prompt .t20-sustain-actions {
   display: flex;
   gap: 6px;

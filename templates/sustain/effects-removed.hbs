@@ -1,0 +1,14 @@
+<div class="t20-sustain-prompt">
+	<div class="t20-sustain-title">
+		<i class="fas fa-link-slash"></i>
+		Sustento encerrado: {{spellName}}
+	</div>
+	<div class="t20-sustain-body">
+		Efeitos vinculados removidos:
+		<ul class="t20-sustain-removed">
+			{{#each removed}}
+				<li><b>{{this.targetName}}</b> — {{this.effectName}}</li>
+			{{/each}}
+		</ul>
+	</div>
+</div>

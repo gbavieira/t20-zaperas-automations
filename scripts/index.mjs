@@ -12,6 +12,8 @@
      - 1× renderChatMessageHTML  → dreno de vida + sustentação + sortudo
      - 1× updateCombat           → prompt de sustentação no início do turno
      - 1× updateActor            → condições em 0 PV
+     - 1× preCreateActiveEffect  → vínculo dos efeitos da magia sustentada
+     - 1× deleteActiveEffect     → cascata de remoção ao encerrar o sustento
      - 1× renderSceneConfig      → checkbox "Mapa de Viagem" na config da cena
      - 1× init (travelRuler)     → registra a régua de Mapa de Viagem antes do Canvas
    ============================================================ */
@@ -38,6 +40,7 @@ const MOD_TEMPLATES = [
   `modules/${MOD}/templates/auto-save/prompt.hbs`,
   `modules/${MOD}/templates/defense-check/banner.hbs`,
   `modules/${MOD}/templates/sustain/prompt.hbs`,
+  `modules/${MOD}/templates/sustain/effects-removed.hbs`,
   `modules/${MOD}/templates/zero-pv/apply.hbs`,
   `modules/${MOD}/templates/zero-pv/remove.hbs`,
   `modules/${MOD}/templates/sortudo/button.hbs`,
@@ -151,6 +154,16 @@ Hooks.once("init", async () => {
     type: Boolean,
     default: false,
     requiresReload: false,
+  });
+
+  game.settings.register(MOD, "sustainedSpellLinkEffects", {
+    name: "Magia Sustentada — Remover efeitos dos alvos ao encerrar",
+    hint: "Vincula os efeitos aplicados pelo botão do card da magia sustentada ao sustento do conjurador. Ao encerrar o sustento, esses efeitos são removidos dos alvos automaticamente.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+    requiresReload: true,
   });
 
   game.settings.register(MOD, "defenseCheckPublic", {
@@ -359,6 +372,13 @@ Hooks.once("ready", async () => {
       await import("./handlers/condition-turns.mjs");
     renderChatHandlers.push(renderConditionButtons);
   }
+  if (enabled("sustainedSpell") && enabled("sustainedSpellLinkEffects")) {
+    const { captureSustainApply, stampSustainLink, cascadeSustainEnd } =
+      await import("./handlers/sustain-link.mjs");
+    renderChatHandlers.push(captureSustainApply);
+    Hooks.on("preCreateActiveEffect", stampSustainLink);
+    Hooks.on("deleteActiveEffect", cascadeSustainEnd);
+  }
   if (renderChatHandlers.length) {
     Hooks.on("renderChatMessageHTML", async (message, html) => {
       for (const handler of renderChatHandlers) {
@@ -428,7 +448,15 @@ Hooks.on("renderSettingsConfig", (_app, html) => {
 
   placeAfter(inp("autoSave"), inp("autoSaveShowCD"));
   placeAfter(inp("defenseCheck"), inp("defenseCheckPublic"));
-  placeAfter(inp("sustainedSpell"), inp("sustainedSpellPublic"));
+  // Magia Sustentada: Public após o toggle, LinkEffects após Public (ou toggle).
+  const ssPublic = placeAfter(
+    inp("sustainedSpell"),
+    inp("sustainedSpellPublic"),
+  );
+  placeAfter(
+    ssPublic ? inp("sustainedSpellPublic") : inp("sustainedSpell"),
+    inp("sustainedSpellLinkEffects"),
+  );
   placeAfter(inp("conditionTurns"), inp("conditionTurnsPublic"));
   placeAfter(inp("opposedChecks"), btn("opposedChecksConfig"));
 

@@ -118,16 +118,28 @@
 
 **Resultado:** Se o mestre confirmar, 1 PM é descontado automaticamente. Se recusar ou não tiver PM suficiente, o efeito é removido.
 
+**Vínculo de efeitos nos alvos:** quando você aplica os efeitos da magia nos alvos pelo botão de efeito do card (o botão com o ícone do efeito, que aplica nos tokens selecionados), cada efeito aplicado fica ligado àquele sustento específico. Ao encerrar o sustento — por qualquer motivo — os efeitos são removidos dos alvos automaticamente e o chat lista o que foi removido.
+
 **Configurações:**
 
 - **Contador de Magia Sustentada — Ativada?** — Ligue/desligue a automação
 - **Contador de Magia Sustentada — Mostrar para os Jogadores?** — Se marcado, prompts aparecem no chat público. Se desativado, apenas o mestre vê (whisper)
+- **Magia Sustentada — Remover efeitos dos alvos ao encerrar** — Liga/desliga o vínculo automático entre o sustento e os efeitos aplicados nos alvos
 
 **Como usar:**
 
 - Lance a magia sustentada normalmente
+- Selecione os tokens alvo e clique no botão de efeito no card da magia (isso cria o vínculo)
 - No início de cada turno do personagem em combate, o mestre vê uma pergunta no chat
 - Responda "Sim" ou "Não" — o PM é descontado ou o efeito é removido automaticamente
+- Ao encerrar, os efeitos vinculados caem de todos os alvos junto
+
+**Detalhes do vínculo:**
+
+- Funciona com tokens não-linkados (dois Trolls iguais no mapa não se confundem) e com alvos em outras cenas
+- O vínculo só é criado pelo botão de efeito do card da magia — arrastar o efeito na mão ou efeitos aplicados por falha em teste de resistência não são vinculados
+- Encerrar o sustento pela ficha (apagando o efeito _Sustentando: X_) também dispara a limpeza
+- A remoção roda apenas no cliente do mestre ativo, evitando duplicidade com vários GMs conectados
 
 ---
 
