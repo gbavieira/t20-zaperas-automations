@@ -6,7 +6,16 @@
    2. Prompt interativo a cada turno no combate
    3. Cobrança de PM ou remoção do efeito
 
-   Hooks:
+   SOMENTE V13. O Tormenta20 1.6 traz sustento nativo — `ability-use.mjs`
+   carimba `duration.expiry = "sustainEnd"`, `CombatT20._manageSustainedEffects`
+   posta a mensagem de turno e `ChatMessageT20._onSustainEffect` cobra o PM.
+   Rodar os dois em paralelo geraria prompt e cobrança em dobro, então o
+   `index.mjs` só registra estes handlers quando `!isV14()`.
+
+   O que o módulo continua somando na V14 é a cascata de remoção dos efeitos
+   nos alvos — ver `sustain-link.mjs`.
+
+   Hooks (V13):
      - createChatMessage     → cria ActiveEffect no caster
      - renderChatMessageHTML → prompt buttons
      - updateCombat          → prompt no início do turno
@@ -14,13 +23,16 @@
 
 import { getCurrentTurnActor } from "../utils/combat.mjs";
 import { extractItemName } from "../utils/saves.mjs";
+import { effectData, renderTpl } from "../compat.mjs";
+import { moduleFlags, readModuleFlag } from "../utils/flags.mjs";
+import { MOD } from "../config.mjs";
 
 // ── Constantes ───────────────────────────────────────────────
 
 const SUSTAIN_FLAG = "sustainedSpell";
 const SUSTAIN_PROMPT_FLAG = "sustainPrompt";
 const SUSTAIN_PM_COST = 1;
-const SUSTAIN_ICON = "systems/tormenta20/icons/conditions/sustentando.svg";
+const SUSTAIN_IMG = "systems/tormenta20/icons/conditions/sustentando.svg";
 const PROMPT_CLASS = "t20-sustain-prompt";
 
 // ── Fase 1: Aplicar efeito automaticamente ao lançar ─────────
@@ -33,7 +45,7 @@ const PROMPT_CLASS = "t20-sustain-prompt";
  */
 export async function handleSustainCast(message) {
   // Só roda no client do autor (quem lançou a magia)
-  const authorId = message.author?.id ?? message.user;
+  const authorId = message.author?.id;
   if (authorId !== game.user.id) return;
 
   const itemData = message.flags?.tormenta20?.itemData;
@@ -45,20 +57,19 @@ export async function handleSustainCast(message) {
   const spellName = extractItemName(message.content ?? "") || "Magia";
 
   // Evita duplicar se já existe efeito para esta mensagem
-  const alreadySustaining = actor.effects.some(
-    (e) =>
-      e.flags?.tormenta20?.[SUSTAIN_FLAG] &&
-      e.flags.tormenta20.castMessageId === message.id,
-  );
+  const alreadySustaining = actor.effects.some((e) => {
+    const f = moduleFlags(e);
+    return f[SUSTAIN_FLAG] && f.castMessageId === message.id;
+  });
   if (alreadySustaining) return;
 
   try {
     await actor.createEmbeddedDocuments("ActiveEffect", [
-      {
+      effectData({
         name: `Sustentando: ${spellName}`,
-        icon: SUSTAIN_ICON,
+        img: SUSTAIN_IMG,
         flags: {
-          tormenta20: {
+          [MOD]: {
             [SUSTAIN_FLAG]: true,
             spellName,
             pmCostPerRound: SUSTAIN_PM_COST,
@@ -66,7 +77,7 @@ export async function handleSustainCast(message) {
           },
         },
         changes: [], // Sem modificadores — efeito puramente de rastreamento
-      },
+      }),
     ]);
 
     ui.notifications.info(
@@ -94,8 +105,8 @@ export async function handleSustainTurn(combat, data, _options, userId) {
   const { actor } = ctx;
 
   // Busca effects sustentados pelo nosso sistema
-  const sustainedEffects = actor.effects.filter(
-    (e) => e.flags?.tormenta20?.[SUSTAIN_FLAG],
+  const sustainedEffects = actor.effects.filter((e) =>
+    readModuleFlag(e, SUSTAIN_FLAG),
   );
   if (!sustainedEffects.length) return;
 
@@ -105,7 +116,7 @@ export async function handleSustainTurn(combat, data, _options, userId) {
 
   // Cria um prompt para cada magia sustentada (ou auto-encerra se PM insuficiente)
   for (const effect of sustainedEffects) {
-    const flags = effect.flags.tormenta20;
+    const flags = moduleFlags(effect);
     const spellName = flags.spellName || "Magia";
     const pmCost = flags.pmCostPerRound || SUSTAIN_PM_COST;
 
@@ -123,7 +134,7 @@ export async function handleSustainTurn(combat, data, _options, userId) {
       continue;
     }
 
-    const content = await renderTemplate(
+    const content = await renderTpl(
       `modules/t20-zaperas-automations/templates/sustain/prompt.hbs`,
       {
         promptClass: PROMPT_CLASS,
@@ -141,7 +152,7 @@ export async function handleSustainTurn(combat, data, _options, userId) {
         ? {}
         : { whisper: ChatMessage.getWhisperRecipients("GM") }),
       flags: {
-        tormenta20: {
+        [MOD]: {
           [SUSTAIN_PROMPT_FLAG]: true,
           actorId: actor.id,
           effectId: effect.id,
@@ -163,14 +174,14 @@ export async function handleSustainTurn(combat, data, _options, userId) {
  * @param {HTMLElement} html
  */
 export function renderSustainPrompt(message, html) {
-  if (!message.flags?.tormenta20?.[SUSTAIN_PROMPT_FLAG]) return;
+  if (!readModuleFlag(message, SUSTAIN_PROMPT_FLAG)) return;
 
   const yesBtn = html.querySelector(".sustain-yes");
   const noBtn = html.querySelector(".sustain-no");
   if (!yesBtn && !noBtn) return;
 
   // GM ou dono do personagem podem interagir com o prompt
-  const actorId = message.flags.tormenta20.actorId;
+  const actorId = readModuleFlag(message, "actorId");
   const actor = game.actors.get(actorId);
   const canInteract =
     game.user.isGM || actor?.testUserPermission(game.user, "OWNER");
@@ -207,14 +218,14 @@ export function renderSustainPrompt(message, html) {
 
         // Auto-encerrar outras sustentações que não podem mais ser pagas
         const remainingEffects = actor.effects.filter(
-          (e) => e.flags?.tormenta20?.[SUSTAIN_FLAG] && e.id !== effectId,
+          (e) => readModuleFlag(e, SUSTAIN_FLAG) && e.id !== effectId,
         );
         for (const remaining of remainingEffects) {
           const currentPM = actor.system.attributes.pm;
-          const cost =
-            remaining.flags.tormenta20.pmCostPerRound || SUSTAIN_PM_COST;
+          const remainingFlags = moduleFlags(remaining);
+          const cost = remainingFlags.pmCostPerRound || SUSTAIN_PM_COST;
           if (currentPM.value + (currentPM.temp || 0) < cost) {
-            const name = remaining.flags.tormenta20.spellName || "Magia";
+            const name = remainingFlags.spellName || "Magia";
             await actor.deleteEmbeddedDocuments("ActiveEffect", [remaining.id]);
             await ChatMessage.create({
               content: `<span class="t20-status-msg ended"><i class="fas fa-times"></i> <b>${actorName}</b> encerrou a sustentação de <b>${name}</b> (PM insuficiente).</span>`,

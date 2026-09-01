@@ -4,6 +4,95 @@ Todas as mudanças notáveis do módulo são documentadas aqui.
 
 ---
 
+## [0.5.0] — 2026-09-01
+
+Compatibilidade com Foundry v14 / Tormenta20 1.6, mantendo o suporte a
+Foundry v13 / Tormenta20 1.5 no mesmo código.
+
+### Corrigido — quebras silenciosas no v14
+
+Todas passavam sem erro no console: a automação simplesmente não acontecia.
+
+- **Testes de resistência em área** — o handler esperava `createMeasuredTemplate`,
+  mas o Tormenta20 1.6 desenha as áreas como Region. Nenhum prompt abria em
+  magia ou item de área. Agora `compat.onAreaPlaced` cobre os dois caminhos e,
+  no v14, lê os alvos de dentro da região (`region.tokens`) em vez de depender
+  de marcação manual.
+- **Condições em 0 PV** — duas causas independentes. `CONFIG.T20.conditions`
+  mudou de forma na 1.6 (`icon` → `img`, `changes` → `system.changes`, dado
+  canônico vindo do compêndio `world.statuses`), então as condições nasciam sem
+  modificador nenhum; e a identificação usava `flags.tormenta20.condition`, flag
+  que deixou de existir, então condições já aplicadas não eram detectadas e
+  empilhavam a cada alteração de PV.
+- **Verificador de defesa e links de token no chat** — registrados em
+  `renderChatMessage`, hook depreciado no v13. Migrados para
+  `renderChatMessageHTML`, o único que o Tormenta20 1.6 usa.
+- **Magia sustentada** — o efeito era criado com `icon:` (removido no v14) e com
+  `changes` no topo (que passou para `system.changes`).
+- **Macro Limpar Réguas** — apagava MeasuredTemplates, que o v14 não cria mais.
+  Passou a apagar também as regiões de magia, sem tocar nas regiões criadas pelo
+  mestre.
+- **Macro Baú (Item Piles)** — usava `overlayEffect`, removido no v14.
+
+### Corrigido — independente de versão
+
+- **Poder Sortudo vazava rolagem privada.** A rerrolagem lia `message.rollMode`,
+  propriedade que não existe em `ChatMessage` em nenhuma versão: o valor era
+  sempre `undefined` e caía em público. Um teste sussurrado ou cego virava
+  público ao usar Sortudo. O modo agora é derivado da mensagem original.
+- **Macro Visão do Token** — "Visão Verdadeira" definia
+  `sight.visionMode = "truesight"`, modo que não existe em
+  `CONFIG.Canvas.visionModes` (nem no núcleo nem no Tormenta20). Passou a usar
+  `basic` com o detection mode `seeAll`, que é o que de fato concede a visão.
+- **Macro Ração de Viagem** — tentava `system.quantity` antes de `system.qtd`;
+  `quantity` nunca existiu no schema do Tormenta20. Simplificado para `qtd` e
+  removidos os `console.log` de depuração.
+- **Testes de resistência** — removido o fallback para `resistencia.cd`, campo
+  ausente do schema nas duas gerações. A CD sempre veio do HTML renderizado.
+- **Macros Dano de Queda e Visão do Token** — tinham `<form>` dentro do conteúdo
+  do DialogV2, que já envolve tudo num `<form>`.
+
+### Alterado
+
+- **Magia sustentada no v14 passa a ser do sistema.** O Tormenta20 1.6 cria o
+  efeito (`duration.expiry = "sustainEnd"`), posta a mensagem de turno e cobra o
+  PM. O módulo não registra mais o próprio ciclo no v14 — rodar os dois geraria
+  pergunta e cobrança em dobro. No v13 nada muda.
+- **Testes opostos** migrados de `Dialog` (ApplicationV1) para `DialogV2`, tanto
+  a escolha de perícia quanto o seletor de atores por arrastar. O wiring do
+  drag-drop passou a usar o callback `render` do próprio dialog, em vez do hook
+  global `renderDialogV2`, que pega qualquer dialog que renderize primeiro.
+- **Flags do módulo saíram de `flags.tormenta20` para `flags[MOD]`.** O
+  namespace do sistema cresceu bastante na 1.6 (`sustain`, `template`,
+  `effects`, `message`) e a colisão era questão de tempo. A leitura aceita o
+  local antigo, então prompts já no chat de um mundo em uso continuam
+  funcionando. Única exceção deliberada: o card de rerrolagem do Sortudo, que
+  precisa das flags do sistema para ser colorido.
+- `compatibility` do módulo passou a `minimum: 13`, `verified: 14`.
+
+### Adicionado
+
+- **Vínculo de efeitos da Magia Sustentada** — os efeitos aplicados nos alvos
+  pelo botão de efeito do card (`.chat-apply-ae`) são carimbados com o UUID do
+  sustento do conjurador. Ao encerrar o sustento por qualquer caminho, todos os
+  efeitos vinculados são removidos dos alvos e o chat lista token + efeito
+  removido. A varredura cobre atores do mundo e tokens não-linkados de todas as
+  cenas, e roda apenas no cliente do GM ativo (`game.user.isActiveGM`). Funciona
+  nas duas gerações — e no v14 é justamente o que o sistema não faz, já que
+  `_onSustainEffect` só apaga os efeitos do conjurador.
+- **Magia Sustentada — Remover efeitos dos alvos ao encerrar** — checkbox nas
+  configurações (padrão ligada) para ativar/desativar o vínculo.
+- **`npm run lint:compat`** — linter próprio, em Node puro, que reprova os
+  padrões que quebram no v14 e valida a sintaxe de todas as macros. Aceita
+  supressão pontual com motivo escrito
+  (`// compat-lint-disable-next-line <regra>`).
+- **`scripts/compat.mjs`** — camada única de compatibilidade. Nenhum outro
+  arquivo checa versão.
+- **`docs/smoke-test.md`** — script de auto-checagem para o console do mestre e
+  checklist manual por automação e por macro, nas duas gerações.
+
+---
+
 ## [0.4.0] — 2026-04-25
 
 ### Adicionado

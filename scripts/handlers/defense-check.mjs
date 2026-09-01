@@ -7,11 +7,14 @@
    Defesa do alvo.
 
    Fluxo em dois passos:
-     1. createChatMessage → armazena defesa do alvo nas flags da mensagem
-     2. renderChatMessage → injeta o visual de acertou/errou no card
+     1. createChatMessage     → armazena defesa do alvo nas flags da mensagem
+     2. renderChatMessageHTML → injeta o visual de acertou/errou no card
    ============================================================ */
 
 import { unwrapHtml } from "../utils/dom.mjs";
+import { readModuleFlag } from "../utils/flags.mjs";
+import { MOD } from "../config.mjs";
+import { renderTpl } from "../compat.mjs";
 
 // ── Constante para evitar re-injeção no render ──────────────
 const DEFENSE_CHECK_CLASS = "t20-defense-check";
@@ -25,11 +28,11 @@ const DEFENSE_CHECK_FLAG = "defenseCheck";
  */
 export async function handleDefenseCheck(message) {
   // Só processa no client do autor (quem rolou o ataque)
-  const authorId = message.author?.id ?? message.user;
+  const authorId = message.author?.id;
   if (authorId !== game.user.id) return;
 
   // Verifica se já tem a flag (evita loop de update → create)
-  if (message.flags?.tormenta20?.[DEFENSE_CHECK_FLAG]) return;
+  if (readModuleFlag(message, DEFENSE_CHECK_FLAG)) return;
 
   // Precisa ter itemData — sem isso não é card de ataque
   const itemData = message.flags?.tormenta20?.itemData;
@@ -80,7 +83,7 @@ export async function handleDefenseCheck(message) {
 
   // Armazena nas flags da mensagem para o render usar
   await message.update({
-    [`flags.tormenta20.${DEFENSE_CHECK_FLAG}`]: {
+    [`flags.${MOD}.${DEFENSE_CHECK_FLAG}`]: {
       targets,
       attackTotal,
       naturalRoll,
@@ -88,14 +91,14 @@ export async function handleDefenseCheck(message) {
   });
 }
 
-// ── Phase 2: renderChatMessage handler ──────────────────────
+// ── Phase 2: renderChatMessageHTML handler ──────────────────
 
 /**
  * Injeta o visual de acertou/errou no card de chat quando a
  * flag defenseCheck está presente na mensagem.
  */
 export async function renderDefenseCheck(message, html) {
-  const data = message.flags?.tormenta20?.[DEFENSE_CHECK_FLAG];
+  const data = readModuleFlag(message, DEFENSE_CHECK_FLAG);
   if (!data?.targets?.length) return;
 
   const isPublic = game.settings.get(
@@ -129,7 +132,7 @@ export async function renderDefenseCheck(message, html) {
     };
   });
 
-  const defenseHTML = await renderTemplate(
+  const defenseHTML = await renderTpl(
     `modules/t20-zaperas-automations/templates/defense-check/banner.hbs`,
     { attackTotal, targets: processedTargets },
   );

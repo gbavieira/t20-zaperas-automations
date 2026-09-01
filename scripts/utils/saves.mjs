@@ -6,6 +6,7 @@
    ============================================================ */
 
 import { normalizeText } from "./text.mjs";
+import { renderTpl } from "../compat.mjs";
 
 // ── Parsing / extração ──────────────────────────────────────
 
@@ -102,7 +103,7 @@ export async function rollSaveAndReport(
   const success = total >= cd;
   const rollHTML = await roll.render();
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     `modules/t20-zaperas-automations/templates/auto-save/result.hbs`,
     {
       saveLabel,
@@ -189,7 +190,7 @@ export async function promptSaveRoll(
 
   const saveLabel = pericia.label || saveType;
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     `modules/t20-zaperas-automations/templates/auto-save/prompt.hbs`,
     {
       casterName,
@@ -234,34 +235,4 @@ export async function promptSaveRoll(
     originalMessage,
     showCD,
   );
-}
-
-// ── Esperar template de área ────────────────────────────────
-
-/**
- * Aguarda um template ser colocado no mapa pelo autor da mensagem e então
- * invoca `onTargets(targets, message)` com a lista de tokens alvo.
- *
- * Uso típico: handler chama esta função ao detectar `flags.tormenta20.template`
- * e o callback faz o que for específico (rolar saves, calcular CD por item, etc.).
- */
-export function waitForAreaTemplate(message, onTargets) {
-  const authorId = message.author?.id ?? message.user;
-
-  const hookId = Hooks.on("createMeasuredTemplate", async (templateDoc) => {
-    const templateAuthor = templateDoc.author?.id ?? templateDoc.user;
-    if (templateAuthor !== authorId) return;
-
-    Hooks.off("createMeasuredTemplate", hookId);
-
-    await new Promise((r) => setTimeout(r, 150));
-
-    const user = game.users.get(authorId);
-    const targets = [...(user?.targets ?? [])];
-    if (!targets.length) return;
-
-    await onTargets(targets, message);
-  });
-
-  setTimeout(() => Hooks.off("createMeasuredTemplate", hookId), 300000);
 }

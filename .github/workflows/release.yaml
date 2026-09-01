@@ -14,6 +14,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Compat lint (V13/V14)
+        run: node scripts/compat-lint.mjs
+
       - name: Update module.json fields
         run: |
           VERSION="${GITHUB_REF_NAME#v}"

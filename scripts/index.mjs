@@ -4,16 +4,21 @@
    Módulo externo de automações para o sistema Tormenta20.
    Carregado via module.json esmodules.
 
+   Compatível com Foundry V13 (Tormenta20 1.5.x) e V14 (Tormenta20 1.6.x).
+   Toda diferença entre as duas gerações vive em `compat.mjs`.
+
    Hooks:
-     - 1× init                   → registra configurações do módulo
+     - 1× init                   → configurações do módulo + régua de viagem
      - 1× ready                  → registra os hooks de automação
-     - 1× createChatMessage      → testes de resistência + testes opostos + defesa + sustentação
-     - 1× renderChatMessage      → links clicáveis de token + visual de defesa
-     - 1× renderChatMessageHTML  → dreno de vida + sustentação + sortudo
-     - 1× updateCombat           → prompt de sustentação no início do turno
+     - 1× createChatMessage      → resistência, testes opostos, defesa e sustentação
+     - 1× renderChatMessageHTML  → links de token, defesa, dreno de vida, sortudo,
+                                   cura acelerada, condições e sustentação
+     - 3× updateCombat           → sustentação, cura acelerada e condições de turno
      - 1× updateActor            → condições em 0 PV
+     - 1× preCreateActiveEffect  → vínculo dos efeitos da magia sustentada
+     - 1× deleteActiveEffect     → cascata de remoção ao encerrar o sustento
      - 1× renderSceneConfig      → checkbox "Mapa de Viagem" na config da cena
-     - 1× init (travelRuler)     → registra a régua de Mapa de Viagem antes do Canvas
+     - 1× renderSettingsConfig   → reordena os botões "Configurar" nas settings
    ============================================================ */
 
 import { handleTokenLinks } from "./utils/token-links.mjs";
@@ -28,6 +33,7 @@ import { LifeDrainConfig } from "./apps/life-drain-config.mjs";
 import { TravelRulerActorConfig } from "./apps/travel-ruler-config.mjs";
 import { ItemAutoSaveConfig } from "./apps/item-auto-save-config.mjs";
 import { MOD } from "./config.mjs";
+import { isV14 } from "./compat.mjs";
 
 const enabled = (key) => game.settings.get(MOD, key);
 
@@ -38,6 +44,7 @@ const MOD_TEMPLATES = [
   `modules/${MOD}/templates/auto-save/prompt.hbs`,
   `modules/${MOD}/templates/defense-check/banner.hbs`,
   `modules/${MOD}/templates/sustain/prompt.hbs`,
+  `modules/${MOD}/templates/sustain/effects-removed.hbs`,
   `modules/${MOD}/templates/zero-pv/apply.hbs`,
   `modules/${MOD}/templates/zero-pv/remove.hbs`,
   `modules/${MOD}/templates/sortudo/button.hbs`,
@@ -96,7 +103,7 @@ Hooks.once("init", async () => {
     {
       key: "sustainedSpell",
       name: "Contador de Magia Sustentada",
-      hint: "Aplica efeito ao lançar magias sustentadas e pergunta ao GM a cada turno se deseja pagar o custo em PM.",
+      hint: "Aplica efeito ao lançar magias sustentadas e pergunta ao GM a cada turno se deseja pagar o custo em PM. No Foundry V14 o sistema já faz isso nativamente, e o módulo apenas complementa removendo os efeitos dos alvos ao encerrar.",
     },
     {
       key: "zeroPV",
@@ -145,12 +152,22 @@ Hooks.once("init", async () => {
   // ── Visibilidade para jogadores ───────────────────────────────
   game.settings.register(MOD, "sustainedSpellPublic", {
     name: "Mostrar Contador de Sustento de Magia para os Jogadores?",
-    hint: "Se marcado, o prompt de sustentação aparece no chat público. Se desmarcado, somente o GM vê.",
+    hint: "Se marcado, o prompt de sustentação aparece no chat público. Se desmarcado, somente o GM vê. Só tem efeito no Foundry V13 — no V14 quem decide a visibilidade é o sistema.",
     scope: "world",
     config: true,
     type: Boolean,
     default: false,
     requiresReload: false,
+  });
+
+  game.settings.register(MOD, "sustainedSpellLinkEffects", {
+    name: "Magia Sustentada — Remover efeitos dos alvos ao encerrar",
+    hint: "Vincula os efeitos aplicados pelo botão do card da magia sustentada ao sustento do conjurador. Ao encerrar o sustento, esses efeitos são removidos dos alvos automaticamente. Funciona no V13 e no V14.",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+    requiresReload: true,
   });
 
   game.settings.register(MOD, "defenseCheckPublic", {
@@ -312,7 +329,10 @@ Hooks.once("ready", async () => {
     const { handleDefenseCheck } = await import("./handlers/defense-check.mjs");
     createChatHandlers.push(handleDefenseCheck);
   }
-  if (enabled("sustainedSpell")) {
+  // Ciclo próprio de sustento: só na V13. Na V14 o sistema já cria o efeito
+  // (`duration.expiry = "sustainEnd"`), posta a mensagem de turno e cobra o PM.
+  const ownSustainCycle = enabled("sustainedSpell") && !isV14();
+  if (ownSustainCycle) {
     const { handleSustainCast } =
       await import("./handlers/sustained-spell.mjs");
     createChatHandlers.push(handleSustainCast);
@@ -323,24 +343,20 @@ Hooks.once("ready", async () => {
     });
   }
 
-  // ── renderChatMessage ────────────────────────────────────
-  let _renderDefenseCheck = null;
-  if (enabled("defenseCheck")) {
-    ({ renderDefenseCheck: _renderDefenseCheck } =
-      await import("./handlers/defense-check.mjs"));
-  }
-  Hooks.on("renderChatMessage", async (message, html) => {
-    handleTokenLinks(message, html);
-    if (_renderDefenseCheck) await _renderDefenseCheck(message, html);
-  });
-
   // ── renderChatMessageHTML ────────────────────────────────
-  const renderChatHandlers = [];
+  // Hook único de render. `renderChatMessage` (jQuery) foi depreciado na V13
+  // e some na V15; o Tormenta20 1.6 registra apenas a variante HTML. Todos os
+  // handlers recebem HTMLElement e rodam com try-catch isolado.
+  const renderChatHandlers = [handleTokenLinks];
+  if (enabled("defenseCheck")) {
+    const { renderDefenseCheck } = await import("./handlers/defense-check.mjs");
+    renderChatHandlers.push(renderDefenseCheck);
+  }
   if (enabled("lifeDrain")) {
     const { renderLifeDrain } = await import("./handlers/life-drain.mjs");
     renderChatHandlers.push(renderLifeDrain);
   }
-  if (enabled("sustainedSpell")) {
+  if (ownSustainCycle) {
     const { renderSustainPrompt } =
       await import("./handlers/sustained-spell.mjs");
     renderChatHandlers.push(renderSustainPrompt);
@@ -359,23 +375,28 @@ Hooks.once("ready", async () => {
       await import("./handlers/condition-turns.mjs");
     renderChatHandlers.push(renderConditionButtons);
   }
-  if (renderChatHandlers.length) {
-    Hooks.on("renderChatMessageHTML", async (message, html) => {
-      for (const handler of renderChatHandlers) {
-        try {
-          await handler(message, html);
-        } catch (err) {
-          console.error(
-            "T20 Zapera | renderChatMessageHTML handler error:",
-            err,
-          );
-        }
-      }
-    });
+  // Vale nas duas gerações: na V13 ancora no efeito do módulo, na V14 no
+  // sustento nativo. `_onSustainEffect` do sistema só apaga efeitos do
+  // conjurador — os dos alvos ficariam para trás sem esta cascata.
+  if (enabled("sustainedSpell") && enabled("sustainedSpellLinkEffects")) {
+    const { captureSustainApply, stampSustainLink, cascadeSustainEnd } =
+      await import("./handlers/sustain-link.mjs");
+    renderChatHandlers.push(captureSustainApply);
+    Hooks.on("preCreateActiveEffect", stampSustainLink);
+    Hooks.on("deleteActiveEffect", cascadeSustainEnd);
   }
+  Hooks.on("renderChatMessageHTML", async (message, html) => {
+    for (const handler of renderChatHandlers) {
+      try {
+        await handler(message, html);
+      } catch (err) {
+        console.error("T20 Zapera | renderChatMessageHTML handler error:", err);
+      }
+    }
+  });
 
   // ── updateCombat ─────────────────────────────────────────
-  if (enabled("sustainedSpell")) {
+  if (ownSustainCycle) {
     const { handleSustainTurn } =
       await import("./handlers/sustained-spell.mjs");
     Hooks.on("updateCombat", handleSustainTurn);
@@ -428,7 +449,15 @@ Hooks.on("renderSettingsConfig", (_app, html) => {
 
   placeAfter(inp("autoSave"), inp("autoSaveShowCD"));
   placeAfter(inp("defenseCheck"), inp("defenseCheckPublic"));
-  placeAfter(inp("sustainedSpell"), inp("sustainedSpellPublic"));
+  // Magia Sustentada: Public após o toggle, LinkEffects após Public (ou toggle).
+  const ssPublic = placeAfter(
+    inp("sustainedSpell"),
+    inp("sustainedSpellPublic"),
+  );
+  placeAfter(
+    ssPublic ? inp("sustainedSpellPublic") : inp("sustainedSpell"),
+    inp("sustainedSpellLinkEffects"),
+  );
   placeAfter(inp("conditionTurns"), inp("conditionTurnsPublic"));
   placeAfter(inp("opposedChecks"), btn("opposedChecksConfig"));
 

@@ -10,17 +10,40 @@
    ============================================================ */
 
 import {
+  MOD,
   ZERO_PV_CONDITIONS,
   ZERO_PV_FLAG,
   ZERO_PV_FLAG_STATUS,
 } from "../config.mjs";
 import { normalizeConditionName } from "../utils/text.mjs";
+import { buildConditionData, isCondition, renderTpl } from "../compat.mjs";
 
 /** Previne reprocessamento do mesmo ator — evita loop updateActor → createEmbeddedDocuments → updateActor */
 const processing = new Set();
 
 // ── Helpers ─────────────────────────────────────────────────
 
+/**
+ * Lê a marca deixada por este handler no efeito.
+ *
+ * Grava em `flags[MOD]`; até a 0.4.x ia em `flags.world`, então a leitura
+ * aceita os dois e mundos em andamento continuam limpando corretamente.
+ *
+ * @param {ActiveEffect} effect
+ * @param {string} key
+ * @returns {any}
+ */
+function readZeroPVFlag(effect, key) {
+  return effect.getFlag?.(MOD, key) ?? effect.getFlag?.("world", key);
+}
+
+/**
+ * Conjunto de statusIds já presentes no ator.
+ * Sem isto as condições empilham a cada update de PV.
+ *
+ * @param {Actor} actor
+ * @returns {Set<string>}
+ */
 function collectExistingStatuses(actor) {
   const existingStatuses = new Set();
 
@@ -28,7 +51,8 @@ function collectExistingStatuses(actor) {
     for (const status of effect.statuses ?? []) {
       existingStatuses.add(status);
     }
-    if (effect.getFlag?.("tormenta20", "condition") && effect.name) {
+    // Condição do T20 sem statusId legível: cai para o nome normalizado.
+    if (isCondition(effect) && effect.name) {
       existingStatuses.add(normalizeConditionName(effect.name));
     }
   }
@@ -36,28 +60,46 @@ function collectExistingStatuses(actor) {
   return existingStatuses;
 }
 
-function buildConditionData(statusId) {
-  const data = foundry.utils.deepClone(CONFIG.T20.conditions?.[statusId]);
+/**
+ * Monta a condição já marcada como criada por este handler.
+ *
+ * A forma do objeto muda entre gerações (`changes` × `system.changes`,
+ * `icon` × `img`), e na V14 o dado canônico vem do compêndio `world.statuses`
+ * — `buildConditionData` de compat.mjs resolve os dois casos.
+ *
+ * @param {string} statusId
+ * @returns {Promise<object|null>}
+ */
+async function buildZeroPVCondition(statusId) {
+  const data = await buildConditionData(statusId);
   if (!data) return null;
 
   data.transfer = false;
   data.flags ??= {};
-  data.flags.world ??= {};
-  data.flags.world[ZERO_PV_FLAG] = true;
-  data.flags.world[ZERO_PV_FLAG_STATUS] = statusId;
+  data.flags[MOD] = {
+    ...(data.flags[MOD] ?? {}),
+    [ZERO_PV_FLAG]: true,
+    [ZERO_PV_FLAG_STATUS]: statusId,
+  };
 
   return data;
 }
 
+/**
+ * Ids dos efeitos que devem sair quando o ator volta a 1+ PV.
+ *
+ * @param {Actor} actor
+ * @param {string[]} removableConditions
+ * @returns {string[]}
+ */
 function getConditionIdsToRemove(actor, removableConditions) {
   const removable = new Set(removableConditions);
 
   return actor.effects
     .filter((effect) => {
-      // 1) Condições criadas pelo script (pela flag)
-      const createdByScript = effect.getFlag?.("world", ZERO_PV_FLAG) === true;
-      if (createdByScript) {
-        const flaggedStatus = effect.getFlag?.("world", ZERO_PV_FLAG_STATUS);
+      // 1) Condições criadas por este handler (pela marca)
+      if (readZeroPVFlag(effect, ZERO_PV_FLAG) === true) {
+        const flaggedStatus = readZeroPVFlag(effect, ZERO_PV_FLAG_STATUS);
         if (flaggedStatus && removable.has(flaggedStatus)) return true;
       }
 
@@ -67,7 +109,7 @@ function getConditionIdsToRemove(actor, removableConditions) {
       }
 
       // 3) Condições do T20 identificadas pelo nome normalizado
-      if (effect.getFlag?.("tormenta20", "condition") && effect.name) {
+      if (isCondition(effect) && effect.name) {
         if (removable.has(normalizeConditionName(effect.name))) return true;
       }
 
@@ -101,10 +143,12 @@ export async function handleZeroPV(actor, changes) {
     if (currentPV <= 0) {
       const existingStatuses = collectExistingStatuses(actor);
 
-      const toCreate = ZERO_PV_CONDITIONS.apply
-        .filter((statusId) => !existingStatuses.has(statusId))
-        .map(buildConditionData)
-        .filter(Boolean);
+      const toCreate = [];
+      for (const statusId of ZERO_PV_CONDITIONS.apply) {
+        if (existingStatuses.has(statusId)) continue;
+        const data = await buildZeroPVCondition(statusId);
+        if (data) toCreate.push(data);
+      }
 
       if (toCreate.length) {
         await actor.createEmbeddedDocuments("ActiveEffect", toCreate);
@@ -112,7 +156,7 @@ export async function handleZeroPV(actor, changes) {
         await ChatMessage.create({
           speaker: ChatMessage.getSpeaker({ actor }),
           whisper: ChatMessage.getWhisperRecipients("GM"),
-          content: await renderTemplate(
+          content: await renderTpl(
             `modules/t20-zaperas-automations/templates/zero-pv/apply.hbs`,
             { actorName: actor.name },
           ),
@@ -131,7 +175,7 @@ export async function handleZeroPV(actor, changes) {
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
         whisper: ChatMessage.getWhisperRecipients("GM"),
-        content: await renderTemplate(
+        content: await renderTpl(
           `modules/t20-zaperas-automations/templates/zero-pv/remove.hbs`,
           { actorName: actor.name },
         ),

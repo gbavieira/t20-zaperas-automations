@@ -2,10 +2,14 @@
   "id": "t20-zaperas-automations",
   "title": "T20 Zapera's Automations",
   "description": "Automações do Zapera para o sistema Tormenta20",
-  "authors": [{ "name": "Zapera" }],
+  "authors": [
+    {
+      "name": "Zapera"
+    }
+  ],
   "compatibility": {
     "minimum": "13",
-    "verified": "13"
+    "verified": "14"
   },
   "relationships": {
     "systems": [
@@ -15,8 +19,12 @@
       }
     ]
   },
-  "esmodules": ["scripts/index.mjs"],
-  "styles": ["styles/module.css"],
+  "esmodules": [
+    "scripts/index.mjs"
+  ],
+  "styles": [
+    "styles/module.css"
+  ],
   "packs": [
     {
       "name": "zaperas-macros",

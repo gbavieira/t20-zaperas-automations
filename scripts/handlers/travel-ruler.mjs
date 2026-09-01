@@ -21,6 +21,7 @@
    ============================================================ */
 
 import { MOD } from "../config.mjs";
+import { renderTpl } from "../compat.mjs";
 
 const FLAG_KEY = "travelMap";
 const TEMPLATE = `modules/${MOD}/templates/waypoint-label.hbs`;
@@ -102,10 +103,25 @@ function getPCs() {
  * Deve ser chamado em Hooks.once("init").
  */
 export function registerRulerPatch() {
+  // `CONFIG.Canvas.rulerClass` é a régua avulsa (ferramenta de medição), que é
+  // a usada no mapa de viagem. Não confundir com `CONFIG.Token.rulerClass` (a
+  // régua de arrasto do token), que o Tormenta20 substitui por TokenRulerT20 —
+  // são classes distintas e não há conflito entre os dois patches.
   const RulerClass = CONFIG.Canvas.rulerClass;
   if (!RulerClass) {
     console.warn(
       "T20 Zapera | CONFIG.Canvas.rulerClass não encontrado — travel ruler desativado.",
+    );
+    return;
+  }
+
+  // `_getWaypointLabelContext` e `WAYPOINT_LABEL_TEMPLATE` existem no
+  // `foundry.canvas.interaction.Ruler` da V13 e da V14 — mas se o núcleo
+  // renomear, é melhor sair sem régua do que quebrar o canvas inteiro.
+  const original = RulerClass.prototype?._getWaypointLabelContext;
+  if (typeof original !== "function") {
+    console.warn(
+      "T20 Zapera | Ruler._getWaypointLabelContext não encontrado — Mapa de Viagem desativado.",
     );
     return;
   }
@@ -115,7 +131,6 @@ export function registerRulerPatch() {
   foundry.applications.handlebars.loadTemplates([TEMPLATE]);
 
   // Envolver _getWaypointLabelContext
-  const original = RulerClass.prototype._getWaypointLabelContext;
   RulerClass.prototype._getWaypointLabelContext = function (waypoint, state) {
     const context = original.call(this, waypoint, state);
     if (!context) return context;
@@ -161,7 +176,7 @@ export function registerRulerPatch() {
     return context;
   };
 
-  console.log("T20 Zapera | Mapa de Viagem: régua inicializada.");
+  console.info("T20 Zapera | Mapa de Viagem: régua inicializada.");
 }
 
 // ── Injeção de checkbox na configuração de cena ───────────────
@@ -172,7 +187,7 @@ export async function injectSceneConfigCheckbox(app, html) {
   const scene = app.document;
   const flagVal = scene.getFlag(MOD, FLAG_KEY) ?? false;
 
-  const checkboxHTML = await renderTemplate(
+  const checkboxHTML = await renderTpl(
     `modules/${MOD}/templates/travel-ruler/scene-config.hbs`,
     { mod: MOD, flagKey: FLAG_KEY, flagVal },
   );

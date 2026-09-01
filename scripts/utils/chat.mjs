@@ -2,6 +2,8 @@
    T20 Automações — Builders de HTML para Chat
    ============================================================ */
 
+import { renderTpl } from "../compat.mjs";
+
 /**
  * Constrói a tabela HTML de resultados de teste oposto.
  *
@@ -37,10 +39,14 @@ export async function buildResultTable({
     nat20HTML: r.nat === 20 ? nat20Tag : "",
     icon: r.passed ? "✅" : "❌",
     cssClass: r.passed ? "passed" : "failed",
-    bonusDisplay: r.bonus != null ? (r.bonus >= 0 ? `+${r.bonus}` : `${r.bonus}`) : null,
+    bonusDisplay: Number.isFinite(r.bonus)
+      ? r.bonus >= 0
+        ? `+${r.bonus}`
+        : `${r.bonus}`
+      : null,
   }));
 
-  return renderTemplate(
+  return renderTpl(
     `modules/t20-zaperas-automations/templates/opposed-checks/result-table.hbs`,
     {
       headerText,
@@ -86,7 +92,7 @@ export async function postGMMessage({
         }
       : { whisper: gmIds };
   return ChatMessage.create({
-    user: game.user.id,
+    author: game.user.id,
     content,
     speaker: { alias: "⚔️ Sistema" },
     flavor,

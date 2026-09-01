@@ -9,6 +9,8 @@
    - `flags.tormenta20.itemData.resistencia.atributo` → chave do atributo ("des", "int", etc.)
    - `flags.tormenta20.itemData.resistencia.txt` → texto do save ("Reflexos reduz à metade")
    - `flags.tormenta20.template` → objeto { area, alcance } se tiver área (truthy)
+     (presente nas duas gerações; a colocação vira MeasuredTemplate na V13
+      e Region na V14 — ver `onAreaPlaced` em compat.mjs)
 
    Para venenos (lista configurável): resistencia.atributo e txt estão vazios,
    então usamos Fortitude + Int como regra fixa.
@@ -23,10 +25,10 @@ import { normalizeText } from "../utils/text.mjs";
 import {
   parseSaveType,
   promptSavesForTargets,
-  waitForAreaTemplate,
   extractItemName,
 } from "../utils/saves.mjs";
 import { MOD } from "../config.mjs";
+import { onAreaPlaced } from "../compat.mjs";
 
 // ── Atributo-chave → tipo de save (fallback quando txt está vazio) ─
 
@@ -133,7 +135,7 @@ export async function handleItemAutoSave(message) {
   const cd = computeCD(casterActor, keyAttr);
   if (!cd) return;
 
-  const authorId = message.author?.id ?? message.user;
+  const authorId = message.author?.id;
   const author = game.users.get(authorId);
   if (!author) return;
   const casterName = message.speaker?.alias || "???";
@@ -153,10 +155,10 @@ export async function handleItemAutoSave(message) {
     }
   }
 
-  // Template de área: flags.tormenta20.template é um objeto { area, alcance } quando presente
+  // Área: flags.tormenta20.template é um objeto { area, alcance } quando presente
   const hasTemplate = flags.template;
   if (hasTemplate) {
-    waitForAreaTemplate(message, async (targets) => {
+    onAreaPlaced(message, async (targets) => {
       await promptSavesForTargets(
         targets,
         saveType,

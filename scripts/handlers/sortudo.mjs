@@ -10,6 +10,7 @@
 
 import { normalizeText } from "../utils/text.mjs";
 import { MOD } from "../config.mjs";
+import { renderTpl } from "../compat.mjs";
 
 /**
  * Detecta se a mensagem é um teste de perícia elegível para Sortudo.
@@ -69,7 +70,7 @@ export async function renderSortudo(message, html) {
 
   if (!message.isAuthor && !game.user.isGM) return;
 
-  const btnHTML = await renderTemplate(
+  const btnHTML = await renderTpl(
     `modules/t20-zaperas-automations/templates/sortudo/button.hbs`,
     {},
   );
@@ -85,6 +86,31 @@ export async function renderSortudo(message, html) {
   });
 
   html.appendChild(btn);
+}
+
+/**
+ * Deriva o modo de rolagem da mensagem original.
+ *
+ * `ChatMessage` não tem propriedade `rollMode` em nenhuma geração — a leitura
+ * anterior (`message.rollMode`) era sempre `undefined` e caía no público, o que
+ * vazava rolagens sussurradas e cegas ao rerrolar com Sortudo. O modo real está
+ * na flag core (quando gravada) e, na falta dela, em whisper/blind.
+ *
+ * @param {ChatMessage} message
+ * @returns {string} um valor de CONST.DICE_ROLL_MODES
+ */
+function inheritRollMode(message) {
+  const flagged = message.getFlag?.("core", "rollMode");
+  if (flagged) return flagged;
+
+  const modes = CONST.DICE_ROLL_MODES;
+  const whisper = message.whisper ?? [];
+  if (!whisper.length) return modes.PUBLIC;
+  if (message.blind) return modes.BLIND;
+  if (whisper.length === 1 && whisper[0] === message.author?.id) {
+    return modes.SELF;
+  }
+  return modes.PRIVATE;
 }
 
 /**
@@ -140,7 +166,11 @@ async function handleSortudoClick(message, actor, btnContainer) {
   await newRoll.toMessage({
     speaker: message.speaker,
     flavor,
-    rollMode: message.rollMode ?? CONST.DICE_ROLL_MODES.PUBLIC,
+    rollMode: inheritRollMode(message),
+    // Escrever em flags.tormenta20 aqui é deliberado: o card é uma rolagem do
+    // próprio sistema e precisa das flags dele para ser colorido. A flag do
+    // módulo (`sortudoUsed`) continua em flags[MOD].
+    // compat-lint-disable-next-line system-flag-namespace-literal
     flags: {
       tormenta20: {
         ...originalT20Flags,
@@ -150,5 +180,5 @@ async function handleSortudoClick(message, actor, btnContainer) {
     },
   });
 
-  console.log(`T20 Zapera | ${actor.name} usou Sortudo (3 PM)`);
+  console.info(`T20 Zapera | ${actor.name} usou Sortudo (3 PM)`);
 }

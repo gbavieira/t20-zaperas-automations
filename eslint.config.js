@@ -17,17 +17,17 @@ export default [
         ChatMessage: 'readonly',
         ActiveEffect: 'readonly',
         Token: 'readonly',
-        MeasuredTemplate: 'readonly',
-        Dialog: 'readonly',
         Hooks: 'readonly',
         foundry: 'readonly',
-        renderTemplate: 'readonly',
         Sequence: 'readonly',
         FilePicker: 'readonly',
         TextEditor: 'readonly',
         Roll: 'readonly',
         DocumentSheetV2: 'readonly',
-        ApplicationV2: 'readonly'
+        ApplicationV2: 'readonly',
+        fromUuid: 'readonly',
+        CONST: 'readonly',
+        Handlebars: 'readonly'
       }
     },
     rules: {
@@ -37,5 +37,13 @@ export default [
       'no-var': 'error',
       'prefer-const': 'error'
     }
+  },
+  {
+    // CLI de build/lint roda em Node, fora do Foundry: console é a saída.
+    files: ['scripts/compat-lint.mjs'],
+    languageOptions: {
+      globals: { console: 'readonly', process: 'readonly' }
+    },
+    rules: { 'no-console': 'off' }
   }
 ];

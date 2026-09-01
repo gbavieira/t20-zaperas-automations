@@ -8,6 +8,7 @@
 
 import { MOD } from "../config.mjs";
 import { unwrapHtml } from "../utils/dom.mjs";
+import { renderTpl } from "../compat.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } =
   foundry.applications.api;
@@ -19,7 +20,7 @@ const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } =
  * @returns {Promise<string|null>} UUID do ator ou null se cancelado
  */
 export async function openActorPickerDialog() {
-  const content = await renderTemplate(
+  const content = await renderTpl(
     `modules/${MOD}/templates/travel-ruler-config/actor-picker.hbs`,
     {},
   );

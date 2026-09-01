@@ -16,6 +16,8 @@ import { MOD, CONDITION_STATUS_IDS, CONDITION_TURNS_FLAG } from "../config.mjs";
 import { unwrapHtml } from "../utils/dom.mjs";
 import { getCurrentTurnActor } from "../utils/combat.mjs";
 import { normalizeText } from "../utils/text.mjs";
+import { moduleFlags } from "../utils/flags.mjs";
+import { renderTpl } from "../compat.mjs";
 
 // ── Tabela de efeitos para Confuso ───────────────────────────
 const CONFUSO_EFFECTS = {
@@ -103,7 +105,7 @@ async function processEmChamas(actor, effect, actorName, tokenId) {
 
   const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     "modules/t20-zaperas-automations/templates/condition-turns/em-chamas.hbs",
     {
       actorName,
@@ -118,7 +120,7 @@ async function processEmChamas(actor, effect, actorName, tokenId) {
     speaker: ChatMessage.getSpeaker({ actor }),
     whisper: whisperTo,
     flags: {
-      tormenta20: {
+      [MOD]: {
         [CONDITION_TURNS_FLAG]: "emchamas",
         actorId: actor.id,
         tokenId,
@@ -143,7 +145,7 @@ async function processSangrando(actor, effect, actorName, tokenId) {
   const currentPV = Number(actor.system?.attributes?.pv?.value ?? 0);
   if (currentPV <= 0) {
     const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
-    const deathContent = await renderTemplate(
+    const deathContent = await renderTpl(
       "modules/t20-zaperas-automations/templates/condition-turns/teste-morte.hbs",
       { actorName, actorId: actor.id, tokenId },
     );
@@ -155,7 +157,7 @@ async function processSangrando(actor, effect, actorName, tokenId) {
       speaker: ChatMessage.getSpeaker({ actor }),
       whisper: whisperTo,
       flags: {
-        tormenta20: {
+        [MOD]: {
           [CONDITION_TURNS_FLAG]: "testeMorte",
           actorId: actor.id,
           tokenId,
@@ -167,7 +169,7 @@ async function processSangrando(actor, effect, actorName, tokenId) {
 
   const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     "modules/t20-zaperas-automations/templates/condition-turns/sangrando.hbs",
     {
       actorName,
@@ -182,7 +184,7 @@ async function processSangrando(actor, effect, actorName, tokenId) {
     speaker: ChatMessage.getSpeaker({ actor }),
     whisper: whisperTo,
     flags: {
-      tormenta20: {
+      [MOD]: {
         [CONDITION_TURNS_FLAG]: "sangrando",
         actorId: actor.id,
         tokenId,
@@ -199,7 +201,7 @@ async function processSangrando(actor, effect, actorName, tokenId) {
 async function processConfuso(actor, effect, actorName, tokenId) {
   const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     "modules/t20-zaperas-automations/templates/condition-turns/confuso-prompt.hbs",
     {
       actorName,
@@ -214,7 +216,7 @@ async function processConfuso(actor, effect, actorName, tokenId) {
     speaker: ChatMessage.getSpeaker({ actor }),
     whisper: whisperTo,
     flags: {
-      tormenta20: {
+      [MOD]: {
         [CONDITION_TURNS_FLAG]: "confuso",
         actorId: actor.id,
         tokenId,
@@ -246,7 +248,7 @@ async function executeConfusoRoll(actor, effect, actorName) {
     rolls.push(dirRoll);
   }
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     "modules/t20-zaperas-automations/templates/condition-turns/confuso.hbs",
     { actorName, result, effectText },
   );
@@ -279,7 +281,8 @@ async function executeConfusoRoll(actor, effect, actorName) {
  * @param {HTMLElement} html
  */
 export function renderConditionButtons(message, html) {
-  const flagValue = message.flags?.tormenta20?.[CONDITION_TURNS_FLAG];
+  const flags = moduleFlags(message);
+  const flagValue = flags[CONDITION_TURNS_FLAG];
   if (!flagValue) return;
 
   const el = unwrapHtml(html);
@@ -294,20 +297,20 @@ export function renderConditionButtons(message, html) {
   }
 
   if (flagValue === "emchamas") {
-    renderEmChamasButtons(message, el);
+    renderEmChamasButtons(message, el, flags);
   } else if (flagValue === "sangrando") {
-    renderSangrandoButtons(message, el);
+    renderSangrandoButtons(message, el, flags);
   } else if (flagValue === "testeMorte") {
-    renderTesteMorteButton(message, el);
+    renderTesteMorteButton(message, el, flags);
   } else if (flagValue === "confuso") {
-    renderConfusoButtons(message, el);
+    renderConfusoButtons(message, el, flags);
   }
 }
 
 /**
  * Em Chamas: botões "Apagar" e "Não Apagar"
  */
-function renderEmChamasButtons(message, html) {
+function renderEmChamasButtons(message, html, flags) {
   const apagarBtn = html.querySelector('[data-action="apagar-chamas"]');
   const naoApagarBtn = html.querySelector('[data-action="nao-apagar-chamas"]');
 
@@ -318,10 +321,10 @@ function renderEmChamasButtons(message, html) {
     if (naoApagarBtn) naoApagarBtn.disabled = true;
   }
 
-  const effectId = message.flags.tormenta20.effectId;
-  const tokenId = message.flags.tormenta20.tokenId;
+  const effectId = flags.effectId;
+  const tokenId = flags.tokenId;
   const token = canvas.tokens.get(tokenId);
-  const actor = token?.actor ?? game.actors.get(message.flags.tormenta20.actorId);
+  const actor = token?.actor ?? game.actors.get(flags.actorId);
   if (!actor) return;
 
   // Botão: Apagar (remove condição)
@@ -350,7 +353,7 @@ function renderEmChamasButtons(message, html) {
     naoApagarBtn.addEventListener("click", async () => {
       disableButtons();
       try {
-        const tokenId = message.flags.tormenta20.tokenId;
+        const tokenId = flags.tokenId;
         const token = canvas.tokens.get(tokenId);
         const name = token?.name ?? message.speaker.alias;
 
@@ -369,7 +372,7 @@ function renderEmChamasButtons(message, html) {
 /**
  * Sangrando: botão "Rolar Teste de Constituição"
  */
-function renderSangrandoButtons(message, html) {
+function renderSangrandoButtons(message, html, flags) {
   const testBtn = html.querySelector('[data-action="rolar-constituicao"]');
   if (!testBtn) return;
 
@@ -377,9 +380,9 @@ function renderSangrandoButtons(message, html) {
     testBtn.disabled = true;
   }
 
-  const tokenId = message.flags.tormenta20.tokenId;
+  const tokenId = flags.tokenId;
   const token = canvas.tokens.get(tokenId);
-  const actor = token?.actor ?? game.actors.get(message.flags.tormenta20.actorId);
+  const actor = token?.actor ?? game.actors.get(flags.actorId);
   if (!actor) return;
 
   testBtn.addEventListener("click", async () => {
@@ -429,12 +432,12 @@ function renderSangrandoButtons(message, html) {
  * Teste de Morte: botão que executa a macro "Sangrando" do sistema T20.
  * Aparece quando o ator está sangrando com 0 PV ou menos.
  */
-function renderTesteMorteButton(message, html) {
+function renderTesteMorteButton(message, html, flags) {
   const btn = html.querySelector('[data-action="executar-teste-morte"]');
   if (!btn) return;
 
-  const actorId = message.flags.tormenta20.actorId;
-  const tokenId = message.flags.tormenta20.tokenId;
+  const actorId = flags.actorId;
+  const tokenId = flags.tokenId;
 
   btn.addEventListener("click", async () => {
     btn.disabled = true;
@@ -467,14 +470,14 @@ function renderTesteMorteButton(message, html) {
 /**
  * Confuso: botão "Rolar 1d6 (Confusão)"
  */
-function renderConfusoButtons(message, html) {
+function renderConfusoButtons(message, html, flags) {
   const rolarBtn = html.querySelector('[data-action="rolar-confusao"]');
   if (!rolarBtn) return;
 
-  const tokenId = message.flags.tormenta20.tokenId;
-  const effectId = message.flags.tormenta20.effectId;
+  const tokenId = flags.tokenId;
+  const effectId = flags.effectId;
   const token = canvas.tokens.get(tokenId);
-  const actor = token?.actor ?? game.actors.get(message.flags.tormenta20.actorId);
+  const actor = token?.actor ?? game.actors.get(flags.actorId);
   if (!actor) return;
 
   const actorName = message.speaker?.alias ?? actor.name;

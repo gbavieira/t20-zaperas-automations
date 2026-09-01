@@ -2,7 +2,7 @@
 
 > **Módulo para FoundryVTT que adiciona automações inteligentes para o sistema Tormenta20.**
 
-**Autor:** Zapera | **Versão:** 0.4.0 | **FoundryVTT:** v13+ | **Sistema:** Tormenta20
+**Autor:** Zapera | **Versão:** 0.5.0 | **FoundryVTT:** v13 e v14 | **Sistema:** Tormenta20 1.5.x e 1.6.x
 
 ---
 
@@ -12,11 +12,39 @@
 
 ---
 
+## 🔀 Compatibilidade
+
+O mesmo módulo roda nas duas gerações, sem versões separadas:
+
+| Foundry | Sistema Tormenta20 | Situação |
+| ------- | ------------------ | -------- |
+| v13     | 1.5.x              | Suportado |
+| v14     | 1.6.x              | Suportado |
+
+As gerações andam 1:1 (o `system.json` do Tormenta20 fixa `minimum = maximum`),
+então o módulo decide o caminho pela geração do Foundry. Três diferenças
+mudam o comportamento visível:
+
+- **Áreas de efeito.** Na v13 o sistema desenha a área como *MeasuredTemplate*;
+  na v14, como *Region*. Os testes de resistência em área acompanham os dois.
+  Na v14 os alvos saem de quem está **dentro da região**, em vez de depender de
+  marcar alvo na mão.
+- **Magias sustentadas.** O Tormenta20 1.6 passou a gerenciar sustento
+  nativamente. Na v14 o módulo **não** cria mais efeito nem pergunta a cada
+  turno — quem faz isso é o sistema. O módulo continua fazendo o que o sistema
+  não faz: remover os efeitos vinculados **nos alvos** quando o sustento
+  termina. Na v13 nada muda.
+- **Condições.** O formato interno das condições mudou na 1.6, e o módulo lê o
+  formato certo em cada geração. Sem isso, as condições de 0 PV entrariam sem
+  efeito nenhum.
+
+---
+
 ## 🎯 Automações
 
 ### 1️⃣ Testes de Resistência Automáticos ⚙️ Configurável
 
-**O que faz:** Quando um personagem lança uma magia que exige teste de resistência (Fortitude, Reflexo ou Vontade), o módulo abre automaticamente o prompt de rolagem para cada alvo afetado. Para magias de área, basta posicionar o template no mapa — os alvos dentro da área recebem o prompt automaticamente.
+**O que faz:** Quando um personagem lança uma magia que exige teste de resistência (Fortitude, Reflexo ou Vontade), o módulo abre automaticamente o prompt de rolagem para cada alvo afetado. Para magias de área, basta posicionar a área no mapa — os alvos recebem o prompt automaticamente. No Foundry v14 os alvos são lidos de dentro da região; no v13, dos tokens marcados como alvo.
 
 **Configurações:**
 
@@ -114,26 +142,40 @@
 
 ### 6️⃣ Contador de Magia Sustentada ⚙️ Configurável
 
-**O que faz:** Gerencia o ciclo completo de magias sustentadas (magias que custam 1 PM por rodada para manter ativadas). Ao lançar uma magia sustentada, o módulo aplica um efeito no personagem. A cada turno do personagem em combate, o mestre recebe uma pergunta: _"Deseja pagar 1 PM para sustentar [magia]?"_
+**O que faz:** depende da versão do Foundry.
 
-**Resultado:** Se o mestre confirmar, 1 PM é descontado automaticamente. Se recusar ou não tiver PM suficiente, o efeito é removido.
+**No Foundry v13:** o módulo gerencia o ciclo completo. Ao lançar uma magia sustentada, aplica um efeito no personagem. A cada turno do personagem em combate, o mestre recebe a pergunta _"Deseja pagar 1 PM para sustentar [magia]?"_. Se confirmar, 1 PM é descontado. Se recusar ou não tiver PM suficiente, o efeito é removido.
+
+**No Foundry v14:** o próprio sistema Tormenta20 1.6 faz isso — ele cria o efeito ao lançar a magia, posta o botão _"Sustentar Efeitos"_ no início do turno e cobra o PM. O módulo sai da frente para não gerar pergunta e cobrança em dobro. O que ele continua fazendo é o **vínculo de efeitos nos alvos**, abaixo: o sistema só apaga os efeitos do conjurador, nunca os dos alvos.
+
+**Vínculo de efeitos nos alvos:** quando você aplica os efeitos da magia nos alvos pelo botão de efeito do card (o botão com o ícone do efeito, que aplica nos tokens selecionados), cada efeito aplicado fica ligado àquele sustento específico. Ao encerrar o sustento — por qualquer motivo — os efeitos são removidos dos alvos automaticamente e o chat lista o que foi removido.
 
 **Configurações:**
 
-- **Contador de Magia Sustentada — Ativada?** — Ligue/desligue a automação
-- **Contador de Magia Sustentada — Mostrar para os Jogadores?** — Se marcado, prompts aparecem no chat público. Se desativado, apenas o mestre vê (whisper)
+- **Contador de Magia Sustentada — Ativada?** — Ligue/desligue a automação. No v14 controla apenas o vínculo de efeitos
+- **Contador de Magia Sustentada — Mostrar para os Jogadores?** — Se marcado, prompts aparecem no chat público. Se desativado, apenas o mestre vê (whisper). Só tem efeito no v13
+- **Magia Sustentada — Remover efeitos dos alvos ao encerrar** — Liga/desliga o vínculo automático entre o sustento e os efeitos aplicados nos alvos
 
 **Como usar:**
 
 - Lance a magia sustentada normalmente
-- No início de cada turno do personagem em combate, o mestre vê uma pergunta no chat
-- Responda "Sim" ou "Não" — o PM é descontado ou o efeito é removido automaticamente
+- Selecione os tokens alvo e clique no botão de efeito no card da magia (isso cria o vínculo)
+- No início de cada turno do personagem em combate aparece a pergunta de sustento — no v13 vinda do módulo ("Sim" / "Encerrar"), no v14 vinda do sistema (botão "Sustentar Efeitos")
+- Confirme ou recuse — o PM é descontado ou o efeito é removido
+- Ao encerrar, os efeitos vinculados caem de todos os alvos junto
+
+**Detalhes do vínculo:**
+
+- Funciona com tokens não-linkados (dois Trolls iguais no mapa não se confundem) e com alvos em outras cenas
+- O vínculo só é criado pelo botão de efeito do card da magia — arrastar o efeito na mão ou efeitos aplicados por falha em teste de resistência não são vinculados
+- Encerrar o sustento pela ficha também dispara a limpeza (no v13 apagando o efeito _Sustentando: X_; no v14, o efeito sustentado do sistema)
+- A remoção roda apenas no cliente do mestre ativo, evitando duplicidade com vários GMs conectados
 
 ---
 
 ### 7️⃣ Poder Sortudo — Sem Configuração
 
-**O que faz:** Para personagens com o poder **Sortudo**, o módulo adiciona automaticamente um botão de rerolar em testes de perícia no chat. O custo é 3 PM (descontado automaticamente ao clicar). Você rola novamente e fica com o resultado que preferir (exatamente como a regra do livro).
+**O que faz:** Para personagens com o poder **Sortudo**, o módulo adiciona automaticamente um botão de rerolar em testes de perícia no chat. O custo é 3 PM (descontado automaticamente ao clicar). Você rola novamente e fica com o resultado que preferir (exatamente como a regra do livro). A rerrolagem mantém o modo da rolagem original — um teste sussurrado continua sussurrado.
 
 **Configurações:**
 
@@ -263,8 +305,8 @@ O módulo vem com uma coleção de macros prontas para uso, acessíveis pela bib
 | **Visão do Token**     | Configura rapidamente a visão no escuro e fontes de luz (tocha, luz mágica, escuridão, olho do beholder) para os tokens selecionados.                                                                                                                           |
 | **Dano de Queda**      | Calcula e rola o dano de queda conforme as regras do Tormenta20, com suporte a quedas na água e objetos pesados.                                                                                                                                                |
 | **Relógio de Tibares** | Aplica a regra de Custo de Vida, descontando moedas automaticamente de cada personagem. O GM seleciona o estilo de vida (Pobre, Médio, Rico, Luxuoso) e o período (dia ou mês) individualmente para cada PJ em uma única tela de configuração.                  |
-| **Ração de Viagem**    | Desconta rações automaticamente de cada personagem. Abre um dialog onde o GM seleciona quantas rações consumir, lê a quantidade atual do item em tempo real e desconta individualmente para cada PJ. Suporta múltiplos nomes de campo com fallback inteligente. |
-| **Limpar Réguas**      | Remove todas as réguas de medição do cenário atual com um clique.                                                                                                                                                                                               |
+| **Ração de Viagem**    | Desconta rações automaticamente de cada personagem. Abre um dialog onde o GM seleciona quantas rações consumir, lê a quantidade atual do item em tempo real e desconta individualmente para cada PJ. |
+| **Limpar Réguas**      | Remove as áreas de efeito do cenário atual com um clique — réguas de medição no v13, regiões de magia no v14. Regiões criadas pelo mestre (terreno difícil, gatilhos) não são tocadas.                                                                          |
 
 ---
 
@@ -315,6 +357,30 @@ Contribuições são bem-vindas! Você não precisa ser programador para ajudar.
 ## 🛠️ Desenvolvimento
 
 Este projeto é desenvolvido com o auxílio de **Inteligência Artificial** (Claude, da Anthropic) para revisão de código, otimização de performance e qualidade. Todo o código é revisado e testado em mesa real antes de ser publicado.
+
+### Comandos
+
+```bash
+npm run lint          # ESLint
+npm run lint:compat   # padrões que quebram no Foundry v14 + sintaxe das macros
+npm run pack          # compila src/packs/zaperas-macros/ → packs/
+npm run unpack        # descompila packs/ → src/packs/zaperas-macros/ (para editar macros)
+```
+
+### Compatibilidade de código
+
+Toda diferença entre v13 e v14 vive em `scripts/compat.mjs`. Nenhum handler,
+app ou util deve checar versão por conta própria — o `lint:compat` reprova.
+
+`npm run lint:compat` barra os padrões que quebram (às vezes em silêncio) no
+v14: hook `renderChatMessage`, `new Dialog`, `renderTemplate` global, `icon:`
+em ActiveEffect, `changes` de topo em ActiveEffect, `ChatMessage.create({user})`,
+`overlayEffect`, uso de MeasuredTemplate fora da camada de compatibilidade e
+escrita do módulo em `flags.tormenta20`. Também valida a sintaxe das macros.
+
+Para verificar dentro do Foundry, veja [docs/smoke-test.md](docs/smoke-test.md)
+— traz um script de auto-checagem para colar no console do mestre e um
+checklist manual por automação e por macro.
 
 ---
 

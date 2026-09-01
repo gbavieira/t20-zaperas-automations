@@ -7,6 +7,7 @@
 
 import { DEFAULT_OPPOSED_CHECKS_DATA, MOD } from "../config.mjs";
 import { unwrapHtml } from "../utils/dom.mjs";
+import { renderTpl } from "../compat.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } =
   foundry.applications.api;
@@ -43,7 +44,7 @@ export async function openRuleEditor(rule) {
     checked: r.defenseSkillKeys.includes(key),
   }));
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     `modules/${MOD}/templates/opposed-checks-config/rule-editor.hbs`,
     {
       skills,

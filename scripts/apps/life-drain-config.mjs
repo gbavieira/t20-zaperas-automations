@@ -9,6 +9,7 @@
 import { normalizeText } from "../utils/text.mjs";
 import { unwrapHtml } from "../utils/dom.mjs";
 import { MOD } from "../config.mjs";
+import { renderTpl } from "../compat.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } =
   foundry.applications.api;
@@ -28,7 +29,7 @@ export async function openSpellEditor(spell) {
     tempHP: false,
   };
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     `modules/${MOD}/templates/life-drain-config/spell-editor.hbs`,
     s,
   );

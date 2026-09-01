@@ -13,6 +13,9 @@
 
 import { unwrapHtml } from "../utils/dom.mjs";
 import { getCurrentTurnActor } from "../utils/combat.mjs";
+import { moduleFlags } from "../utils/flags.mjs";
+import { MOD } from "../config.mjs";
+import { renderTpl } from "../compat.mjs";
 
 // ── Constantes ───────────────────────────────────────────────
 
@@ -48,7 +51,7 @@ export async function handleCuraAceleradaTurn(combat, data, _options, userId) {
   const actorToken = actor.getActiveTokens()[0];
   const actorName = actorToken?.name ?? actor.name;
 
-  const content = await renderTemplate(
+  const content = await renderTpl(
     `modules/t20-zaperas-automations/templates/cura-acelerada/prompt.hbs`,
     {
       promptClass: PROMPT_CLASS,
@@ -64,7 +67,7 @@ export async function handleCuraAceleradaTurn(combat, data, _options, userId) {
     speaker: ChatMessage.getSpeaker({ actor }),
     whisper: ChatMessage.getWhisperRecipients("GM"),
     flags: {
-      tormenta20: {
+      [MOD]: {
         [CURA_ACELERADA_PROMPT_FLAG]: true,
         actorId: actor.id,
         tokenId,
@@ -84,7 +87,8 @@ export async function handleCuraAceleradaTurn(combat, data, _options, userId) {
  * @param {HTMLElement} html
  */
 export function renderCuraAceleradaPrompt(message, html) {
-  if (!message.flags?.tormenta20?.[CURA_ACELERADA_PROMPT_FLAG]) return;
+  const flags = moduleFlags(message);
+  if (!flags[CURA_ACELERADA_PROMPT_FLAG]) return;
 
   const el = unwrapHtml(html);
   const yesBtn = el.querySelector(".sustain-yes");
@@ -103,7 +107,7 @@ export function renderCuraAceleradaPrompt(message, html) {
     if (noBtn) noBtn.disabled = true;
   }
 
-  const actorId = message.flags.tormenta20.actorId;
+  const actorId = flags.actorId;
   const actor = game.actors.get(actorId);
   if (!actor) return;
 
@@ -114,7 +118,7 @@ export function renderCuraAceleradaPrompt(message, html) {
 
       try {
         // Resolver o token via tokenId salvo nas flags (evita ambiguidade com múltiplos tokens)
-        const tokenId = message.flags.tormenta20.tokenId;
+        const tokenId = flags.tokenId;
         const token = canvas.tokens.get(tokenId);
         if (!token) {
           ui.notifications.error("Token não encontrado no mapa.");

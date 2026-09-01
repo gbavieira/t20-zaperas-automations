@@ -14,53 +14,53 @@ import { buildRuntimeChecks, MOD } from "../config.mjs";
 import { openActorPicker } from "../utils/actor-picker.mjs";
 import { buildResultTable, postGMMessage } from "../utils/chat.mjs";
 import { rollSkillCheck } from "../utils/rolls.mjs";
+import { renderTpl } from "../compat.mjs";
+
+const { DialogV2 } = foundry.applications.api;
 
 // ── Helpers ─────────────────────────────────────────────────
 
 /**
- * Abre Dialog para GM escolher entre skills de defesa.
+ * Abre um DialogV2 para o GM escolher entre skills de defesa.
  * Usado pelo modo "choice" (Enganação → Percepção ou Intuição).
+ *
+ * @param {object} check
+ * @param {string} attackerName
+ * @param {number} attackerTotal
+ * @returns {Promise<object|null>} a skill escolhida, ou null se ignorado
  */
 async function promptSkillChoice(check, attackerName, attackerTotal) {
-  const skillChoiceContent = await renderTemplate(
+  const content = await renderTpl(
     `modules/t20-zaperas-automations/templates/opposed-checks/skill-choice.hbs`,
     { attackerName, attackLabel: check.attackLabel, attackerTotal },
   );
 
-  return new Promise((resolve) => {
-    let resolved = false;
-    const buttons = {};
-    for (const choice of check.defenseChoices) {
-      buttons[choice.key] = {
-        icon: `<i class="fas ${choice.icon}"></i>`,
-        label: choice.label,
-        callback: () => {
-          resolved = true;
-          resolve(choice);
-        },
-      };
-    }
-    buttons.cancel = {
-      icon: '<i class="fas fa-times"></i>',
-      label: "Ignorar",
-      callback: () => {
-        resolved = true;
-        resolve(null);
-      },
-    };
+  const buttons = check.defenseChoices.map((choice, index) => ({
+    action: choice.key,
+    icon: `fas ${choice.icon}`,
+    label: choice.label,
+    // A última opção era a default no Dialog V1; mantido.
+    default: index === check.defenseChoices.length - 1,
+    callback: () => choice,
+  }));
 
-    new Dialog(
-      {
-        title: `${check.attackLabel} de ${attackerName} (${attackerTotal})`,
-        content: skillChoiceContent,
-        buttons,
-        default: check.defenseChoices[check.defenseChoices.length - 1]?.key,
-        close: () => {
-          if (!resolved) resolve(null);
-        },
-      },
-      { width: 350, classes: ["tormenta20"] },
-    ).render(true);
+  buttons.push({
+    action: "cancel",
+    icon: "fas fa-times",
+    label: "Ignorar",
+    callback: () => null,
+  });
+
+  return DialogV2.wait({
+    window: {
+      title: `${check.attackLabel} de ${attackerName} (${attackerTotal})`,
+      icon: "fas fa-dice-d20",
+    },
+    classes: ["tormenta20"],
+    position: { width: 350 },
+    content,
+    rejectClose: false,
+    buttons,
   });
 }
 
