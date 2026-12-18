@@ -133,7 +133,7 @@ Hooks.once("init", async () => {
     {
       key: "conditionTurns",
       name: "Condições de Combate",
-      hint: "Automatiza condições que afetam o início do turno: Em Chamas (pergunta se apaga), Sangrando (testa Constituição CD 15), Confuso (rola efeito aleatório).",
+      hint: "Automatiza condições que afetam o início do turno: Em Chamas (rola 1d6 de fogo e oferece apagar), Sangrando (testa Constituição CD 15 e rola a perda na falha), Confuso (rola efeito aleatório). O GM e o dono do personagem podem clicar.",
     },
   ];
 

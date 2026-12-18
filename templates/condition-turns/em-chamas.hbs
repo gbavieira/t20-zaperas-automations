@@ -4,9 +4,9 @@
     Em Chamas: {{actorName}}
   </div>
   <div class="t20-sustain-body">
-    <b>{{actorName}}</b> está em chamas!
+    <b>{{actorName}}</b> está em chamas e sofreu <b>1d6 de fogo</b> no início do turno.
     <br>
-    Gastar uma <b>ação padrão</b> para apagar as chamas?
+    Pode gastar uma <b>ação padrão</b> para apagar as chamas.
   </div>
   <div class="t20-sustain-actions">
     <button class="sustain-yes"
@@ -14,12 +14,6 @@
         data-actor-id="{{actorId}}"
         data-token-id="{{tokenId}}">
       <i class="fas fa-hand"></i> Apagar (ação padrão)
-    </button>
-    <button class="sustain-no"
-        data-action="nao-apagar-chamas"
-        data-actor-id="{{actorId}}"
-        data-token-id="{{tokenId}}">
-      <i class="fas fa-flame"></i> Não apagar (toma dano)
     </button>
   </div>
 </div>

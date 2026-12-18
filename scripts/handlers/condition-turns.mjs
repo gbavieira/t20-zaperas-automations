@@ -2,14 +2,25 @@
    T20 Automações — Handler: Condições de Combate
 
    Automatiza três condições que têm efeitos no início do turno:
-   - Em Chamas: pergunta se gasta ação padrão para apagar
-   - Sangrando: pergunta para rolar teste de Constituição (CD 15)
-   - Confuso: rola 1d6 automaticamente e aplica o efeito
+   - Em Chamas: rola 1d6 de fogo no início do turno e oferece
+     apagar as chamas com uma ação padrão
+   - Sangrando: pede o teste de Constituição (CD 15); na falha,
+     rola 1d6 de perda de PV
+   - Confuso: rola 1d6 e aplica o efeito
 
    Fluxo:
-     1. updateCombat → detecta condições ativas
-     2. createChatMessage → cria prompts para GM
-     3. renderChatMessageHTML → wira botões dos prompts
+     1. updateCombat → detecta condições ativas e posta os prompts
+     2. renderChatMessageHTML → wira botões dos prompts
+
+   Quem pode clicar: o GM e os donos (OWNER) do ator. A permissão é
+   checada ao desenhar o prompt e de novo no clique.
+
+   Cada prompt resolve uma vez por turno. A marca fica gravada no
+   próprio ActiveEffect (que o dono do ator pode atualizar), então
+   sobrevive a re-render e F5 e vale em todos os navegadores. O GM
+   pode refazer um prompt já resolvido depois de confirmar.
+
+   O dano (fogo e perda) só é rolado no chat — o PV não é descontado.
    ============================================================ */
 
 import { MOD, CONDITION_STATUS_IDS, CONDITION_TURNS_FLAG } from "../config.mjs";
@@ -40,6 +51,98 @@ const DIRECTIONS_1D8 = [
   "Noroeste",
 ];
 
+const SANGRANDO_CD = 15;
+
+/** Flag gravada no ActiveEffect quando o prompt do turno é resolvido. */
+const RESOLVED_FLAG = "conditionTurnResolved";
+
+/** Prompts com rolagem em andamento neste cliente (evita clique duplo). */
+const busyPrompts = new Set();
+
+// ── Helpers ──────────────────────────────────────────────────
+
+/**
+ * Chave do turno atual de um combate: "combatId:round:turn".
+ * @param {Combat} combat
+ * @returns {string}
+ */
+function turnKeyOf(combat) {
+  return `${combat.id}:${combat.round}:${combat.turn}`;
+}
+
+/**
+ * Resolve o ator do prompt. Prefere o ator do token, que é o certo
+ * para tokens não vinculados; cai para o ator base.
+ */
+function resolvePromptActor(flags) {
+  const token = canvas.tokens?.get(flags.tokenId) ?? null;
+  const actor = token?.actor ?? game.actors.get(flags.actorId) ?? null;
+  return { actor, token };
+}
+
+/** GM ou dono do ator. */
+function canActOn(actor) {
+  return game.user.isGM || Boolean(actor?.testUserPermission(game.user, "OWNER"));
+}
+
+function findStatusEffect(actor, statusId) {
+  return actor.effects.find((e) => e.statuses?.has(statusId)) ?? null;
+}
+
+/**
+ * Efeito ao qual o prompt se refere. O effectId da flag pode ter
+ * expirado se o sistema já processou o turno; cai para o status.
+ */
+function getPromptEffect(flags, actor) {
+  const type = flags[CONDITION_TURNS_FLAG];
+  const statusId =
+    type === "testeMorte" ? CONDITION_STATUS_IDS.sangrando : CONDITION_STATUS_IDS[type];
+  return actor.effects.get(flags.effectId) ?? findStatusEffect(actor, statusId);
+}
+
+/** Chave que identifica o turno deste prompt (prompts antigos não têm turnKey). */
+function promptKey(message, flags) {
+  return flags.turnKey ?? message.id;
+}
+
+/**
+ * Diz se o prompt ainda pode ser resolvido e, se não, por quê.
+ * @returns {{blocked: boolean, reason?: string, effect: ActiveEffect|null}}
+ */
+function promptState(message, flags, actor) {
+  const effect = getPromptEffect(flags, actor);
+  if (!effect) {
+    return { blocked: true, reason: "A condição já foi removida.", effect };
+  }
+
+  if (flags[CONDITION_TURNS_FLAG] === "testeMorte") {
+    const pv = Number(actor.system?.attributes?.pv?.value ?? 0);
+    if (pv > 0) {
+      return { blocked: true, reason: "O personagem já tem PV acima de zero.", effect };
+    }
+  }
+
+  if (flags.turnKey) {
+    const combatId = flags.turnKey.split(":")[0];
+    const combat = game.combats?.get(combatId);
+    if (!combat?.started || turnKeyOf(combat) !== flags.turnKey) {
+      return { blocked: true, reason: "Este aviso é de um turno anterior.", effect };
+    }
+  }
+
+  if (effect.flags?.[MOD]?.[RESOLVED_FLAG] === promptKey(message, flags)) {
+    return { blocked: true, reason: "Este aviso já foi resolvido neste turno.", effect };
+  }
+
+  return { blocked: false, effect };
+}
+
+/** Destinatários do prompt conforme o setting de visibilidade. */
+function promptWhisper() {
+  const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
+  return showPublic ? null : ChatMessage.getWhisperRecipients("GM");
+}
+
 // ── Fase 1: Detector de turnos com condições ─────────────────
 
 /**
@@ -59,6 +162,7 @@ export async function handleConditionTurns(combat, data, _options, userId) {
 
   const token = canvas.tokens?.get(tokenId);
   const actorName = token?.name ?? actor.name;
+  const turnKey = turnKeyOf(combat);
 
   // Processa cada efeito ativo, coletando por statusId
   const processedStatuses = new Set();
@@ -68,7 +172,7 @@ export async function handleConditionTurns(combat, data, _options, userId) {
       if (status === CONDITION_STATUS_IDS.emchamas) {
         if (!processedStatuses.has(status)) {
           processedStatuses.add(status);
-          await processEmChamas(actor, effect, actorName, tokenId);
+          await processEmChamas(actor, effect, actorName, tokenId, turnKey);
         }
       } else if (status === CONDITION_STATUS_IDS.sangrando) {
         const currentPV = Number(actor.system?.attributes?.pv?.value ?? 0);
@@ -76,15 +180,15 @@ export async function handleConditionTurns(combat, data, _options, userId) {
           // Com 0 PV: posta botão de morte uma única vez, ignora stacks adicionais
           if (!processedStatuses.has(status)) {
             processedStatuses.add(status);
-            await processSangrando(actor, effect, actorName, tokenId);
+            await processSangrando(actor, effect, actorName, tokenId, turnKey);
           }
         } else {
           // PV normal: processa cada stack de sangrando individualmente
-          await processSangrando(actor, effect, actorName, tokenId);
+          await processSangrando(actor, effect, actorName, tokenId, turnKey);
         }
       } else if (status === CONDITION_STATUS_IDS.confuso) {
         if (!processedStatuses.has(status)) {
-          await processConfuso(actor, effect, actorName, tokenId);
+          await processConfuso(actor, effect, actorName, tokenId, turnKey);
           processedStatuses.add(status);
         }
       }
@@ -95,15 +199,35 @@ export async function handleConditionTurns(combat, data, _options, userId) {
 // ── Processadores de condições ───────────────────────────────
 
 /**
- * Em Chamas: pergunta ao GM se vai gastar ação padrão para apagar.
- * - Sim → remove condição
- * - Não → rola 1d6 de dano de fogo
+ * Em Chamas: no início do turno o personagem sofre 1d6 de fogo.
+ * Durante o turno pode gastar uma ação padrão para apagar as chamas.
+ *
+ * O dano é rolado aqui, no mesmo fluxo que cria o aviso, com a mesma
+ * visibilidade do prompt. Não desconta PV.
  */
-async function processEmChamas(actor, effect, actorName, tokenId) {
+async function processEmChamas(actor, effect, actorName, tokenId, turnKey) {
   const token = canvas.tokens?.get(tokenId);
   if (!token) return;
 
   const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
+  const speaker = ChatMessage.getSpeaker({ actor, token: token.document });
+
+  try {
+    const fireRoll = await new Roll("1d6[fogo]").evaluate();
+    await fireRoll.toMessage(
+      {
+        speaker,
+        flavor: `Em Chamas — ${actorName} sofre dano de fogo no início do turno`,
+      },
+      {
+        rollMode: showPublic
+          ? CONST.DICE_ROLL_MODES.PUBLIC
+          : CONST.DICE_ROLL_MODES.PRIVATE,
+      },
+    );
+  } catch (err) {
+    console.error("T20 | Erro ao rolar dano de Em Chamas:", err);
+  }
 
   const content = await renderTpl(
     "modules/t20-zaperas-automations/templates/condition-turns/em-chamas.hbs",
@@ -113,61 +237,56 @@ async function processEmChamas(actor, effect, actorName, tokenId) {
     },
   );
 
-  const whisperTo = showPublic ? null : ChatMessage.getWhisperRecipients("GM");
-
   await ChatMessage.create({
     content,
-    speaker: ChatMessage.getSpeaker({ actor }),
-    whisper: whisperTo,
+    speaker,
+    whisper: promptWhisper(),
     flags: {
       [MOD]: {
         [CONDITION_TURNS_FLAG]: "emchamas",
         actorId: actor.id,
         tokenId,
         effectId: effect.id,
+        turnKey,
       },
     },
   });
 }
 
 /**
- * Sangrando: pergunta ao GM para rolar teste de Constituição (CD 15).
- * - Sucesso (≥15) → remove condição
- * - Falha (<15) → rola 1d6 de dano de perda
+ * Sangrando: pede o teste de Constituição (CD 15).
+ * - Sucesso (≥15) → remove a condição
+ * - Falha (<15) → rola 1d6 de perda de PV
  *
  * Múltiplos stacks geram múltiplos prompts.
  */
-async function processSangrando(actor, effect, actorName, tokenId) {
+async function processSangrando(actor, effect, actorName, tokenId, turnKey) {
   const token = canvas.tokens?.get(tokenId);
   if (!token) return;
 
   // Com 0 PV ou menos: postar botão no chat para executar macro "Sangrando" do sistema
   const currentPV = Number(actor.system?.attributes?.pv?.value ?? 0);
   if (currentPV <= 0) {
-    const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
     const deathContent = await renderTpl(
       "modules/t20-zaperas-automations/templates/condition-turns/teste-morte.hbs",
       { actorName, actorId: actor.id, tokenId },
     );
-    const whisperTo = showPublic
-      ? null
-      : ChatMessage.getWhisperRecipients("GM");
     await ChatMessage.create({
       content: deathContent,
       speaker: ChatMessage.getSpeaker({ actor }),
-      whisper: whisperTo,
+      whisper: promptWhisper(),
       flags: {
         [MOD]: {
           [CONDITION_TURNS_FLAG]: "testeMorte",
           actorId: actor.id,
           tokenId,
+          effectId: effect.id,
+          turnKey,
         },
       },
     });
     return;
   }
-
-  const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
 
   const content = await renderTpl(
     "modules/t20-zaperas-automations/templates/condition-turns/sangrando.hbs",
@@ -177,30 +296,27 @@ async function processSangrando(actor, effect, actorName, tokenId) {
     },
   );
 
-  const whisperTo = showPublic ? null : ChatMessage.getWhisperRecipients("GM");
-
   await ChatMessage.create({
     content,
     speaker: ChatMessage.getSpeaker({ actor }),
-    whisper: whisperTo,
+    whisper: promptWhisper(),
     flags: {
       [MOD]: {
         [CONDITION_TURNS_FLAG]: "sangrando",
         actorId: actor.id,
         tokenId,
         effectId: effect.id,
+        turnKey,
       },
     },
   });
 }
 
 /**
- * Confuso: posta prompt no chat para o GM rolar 1d6 manualmente.
+ * Confuso: posta prompt no chat para rolar 1d6.
  * O botão executa a lógica de roll e aplica o efeito.
  */
-async function processConfuso(actor, effect, actorName, tokenId) {
-  const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
-
+async function processConfuso(actor, effect, actorName, tokenId, turnKey) {
   const content = await renderTpl(
     "modules/t20-zaperas-automations/templates/condition-turns/confuso-prompt.hbs",
     {
@@ -209,30 +325,64 @@ async function processConfuso(actor, effect, actorName, tokenId) {
     },
   );
 
-  const whisperTo = showPublic ? null : ChatMessage.getWhisperRecipients("GM");
-
   await ChatMessage.create({
     content,
     speaker: ChatMessage.getSpeaker({ actor }),
-    whisper: whisperTo,
+    whisper: promptWhisper(),
     flags: {
       [MOD]: {
         [CONDITION_TURNS_FLAG]: "confuso",
         actorId: actor.id,
         tokenId,
         effectId: effect.id,
+        turnKey,
       },
     },
   });
 }
 
-/**
- * Executa o roll de Confusão e posta o resultado no chat.
- * Chamado pelo botão "Rolar 1d6" no prompt.
- */
-async function executeConfusoRoll(actor, effect, actorName) {
-  const confoRoll = new Roll("1d6");
-  await confoRoll.evaluate();
+// ── Ações dos botões ─────────────────────────────────────────
+
+/** Em Chamas: remove a condição (ação padrão). */
+async function apagarChamas({ actor, effect, actorName }) {
+  await actor.deleteEmbeddedDocuments("ActiveEffect", [effect.id]);
+  await ChatMessage.create({
+    content: `<span class="t20-status-msg success"><i class="fas fa-fire"></i> <b>${actorName}</b> apagou as chamas!</span>`,
+    speaker: ChatMessage.getSpeaker({ actor }),
+  });
+}
+
+/** Sangrando: teste de Constituição CD 15; na falha, 1d6 de perda. */
+async function rolarConstituicao({ actor, effect, actorName }) {
+  const con = Number(actor.system?.atributos?.con?.value ?? 0);
+  const testRoll = await new Roll("1d20 + @con", { con }).evaluate();
+  const total = testRoll.total;
+
+  if (total >= SANGRANDO_CD) {
+    if (actor.effects.get(effect.id)) {
+      await actor.deleteEmbeddedDocuments("ActiveEffect", [effect.id]);
+    }
+
+    await ChatMessage.create({
+      content: `<span class="t20-status-msg success"><i class="fas fa-heart-pulse"></i> <b>${actorName}</b> conseguiu estancar o sangramento! (${total} vs CD ${SANGRANDO_CD})</span>`,
+      speaker: ChatMessage.getSpeaker({ actor }),
+      rolls: [testRoll],
+    });
+    return;
+  }
+
+  // Falha: rola a perda de PV. Só no chat — o PV não é descontado.
+  const lossRoll = await new Roll("1d6").evaluate();
+  await ChatMessage.create({
+    content: `<span class="t20-status-msg damage"><i class="fas fa-droplet"></i> <b>${actorName}</b> continua sangrando! (${total} vs CD ${SANGRANDO_CD}) — perde <b>${lossRoll.total}</b> PV (1d6).</span>`,
+    speaker: ChatMessage.getSpeaker({ actor }),
+    rolls: [testRoll, lossRoll],
+  });
+}
+
+/** Confuso: rola 1d6 (e 1d8 de direção no resultado 1). */
+async function rolarConfusao({ actor, effect, actorName }) {
+  const confoRoll = await new Roll("1d6").evaluate();
 
   const result = confoRoll.total;
   let effectText = CONFUSO_EFFECTS[result] ?? "Efeito desconhecido";
@@ -240,11 +390,9 @@ async function executeConfusoRoll(actor, effect, actorName) {
 
   // Se resultado é 1, rola 1d8 para direção
   if (result === 1) {
-    const dirRoll = new Roll("1d8");
-    await dirRoll.evaluate();
+    const dirRoll = await new Roll("1d8").evaluate();
     const dirIndex = Math.max(0, dirRoll.total - 1);
-    const direction = DIRECTIONS_1D8[dirIndex];
-    effectText = `Move-se para ${direction}`;
+    effectText = `Move-se para ${DIRECTIONS_1D8[dirIndex]}`;
     rolls.push(dirRoll);
   }
 
@@ -259,22 +407,42 @@ async function executeConfusoRoll(actor, effect, actorName) {
     rolls,
   });
 
-  if (result === 6) {
-    try {
-      const confusoEffect = actor.effects.get(effect.id);
-      if (confusoEffect) {
-        await actor.deleteEmbeddedDocuments("ActiveEffect", [effect.id]);
-      }
-    } catch (err) {
-      console.error("T20 | Erro ao remover condição Confuso:", err);
-    }
+  if (result === 6 && actor.effects.get(effect.id)) {
+    await actor.deleteEmbeddedDocuments("ActiveEffect", [effect.id]);
   }
 }
+
+/** Teste de Morte: executa a macro "Sangrando" do sistema T20. */
+async function executarTesteMorte({ actor, token }) {
+  const macro =
+    game.macros.getName("Sangrando") ??
+    game.macros.find((m) => normalizeText(m.name) === "sangrando");
+
+  if (!macro) {
+    throw new Error(
+      'macro "Sangrando" não encontrada ou sem permissão. Execute o Teste de Morte manualmente.',
+    );
+  }
+
+  await macro.execute({ actor, token: token?.document ?? token });
+}
+
+/**
+ * Ação de cada tipo de prompt.
+ * `markResolved`: grava a marca do turno no efeito antes de rolar.
+ * Em Chamas não precisa: apagar remove o próprio efeito.
+ */
+const PROMPT_ACTIONS = {
+  emchamas: { action: "apagar-chamas", run: apagarChamas, markResolved: false },
+  sangrando: { action: "rolar-constituicao", run: rolarConstituicao, markResolved: true },
+  confuso: { action: "rolar-confusao", run: rolarConfusao, markResolved: true },
+  testeMorte: { action: "executar-teste-morte", run: executarTesteMorte, markResolved: true },
+};
 
 // ── Fase 2: Handlers dos botões ──────────────────────────────
 
 /**
- * Registra os listeners dos botões nos prompts Em Chamas e Sangrando.
+ * Registra os listeners dos botões dos prompts de condição.
  * Chamado em renderChatMessageHTML.
  *
  * @param {ChatMessage} message
@@ -287,208 +455,88 @@ export function renderConditionButtons(message, html) {
 
   const el = unwrapHtml(html);
 
-  // Só o GM pode interagir
-  if (!game.user.isGM) {
-    const buttons = el.querySelectorAll("button[data-action]");
-    buttons.forEach((btn) => {
-      btn.disabled = true;
-    });
+  // Prompts de Em Chamas postados antes desta versão têm "Não apagar".
+  el.querySelectorAll('[data-action="nao-apagar-chamas"]').forEach((b) => b.remove());
+
+  const buttons = [...el.querySelectorAll("button[data-action]")];
+  if (!buttons.length) return;
+
+  const setDisabled = (value) => buttons.forEach((b) => { b.disabled = value; });
+
+  const handler = PROMPT_ACTIONS[flagValue];
+  const { actor } = resolvePromptActor(flags);
+  if (!handler || !actor || !canActOn(actor)) {
+    setDisabled(true);
     return;
   }
 
-  if (flagValue === "emchamas") {
-    renderEmChamasButtons(message, el, flags);
-  } else if (flagValue === "sangrando") {
-    renderSangrandoButtons(message, el, flags);
-  } else if (flagValue === "testeMorte") {
-    renderTesteMorteButton(message, el, flags);
-  } else if (flagValue === "confuso") {
-    renderConfusoButtons(message, el, flags);
+  // Jogador vê o botão desabilitado se o prompt já não vale mais.
+  // O GM continua podendo clicar (refazer pede confirmação).
+  if (!game.user.isGM && promptState(message, flags, actor).blocked) {
+    setDisabled(true);
+    return;
+  }
+
+  for (const btn of buttons) {
+    if (btn.dataset.action !== handler.action) continue;
+    btn.addEventListener("click", () => onPromptClick(message, flags, handler, setDisabled));
   }
 }
 
 /**
- * Em Chamas: botões "Apagar" e "Não Apagar"
+ * Clique num botão de prompt. Checa permissão e estado de novo,
+ * porque o DOM pode estar desatualizado.
  */
-function renderEmChamasButtons(message, html, flags) {
-  const apagarBtn = html.querySelector('[data-action="apagar-chamas"]');
-  const naoApagarBtn = html.querySelector('[data-action="nao-apagar-chamas"]');
+async function onPromptClick(message, flags, handler, setDisabled) {
+  if (busyPrompts.has(message.id)) return;
 
-  if (!apagarBtn && !naoApagarBtn) return;
-
-  function disableButtons() {
-    if (apagarBtn) apagarBtn.disabled = true;
-    if (naoApagarBtn) naoApagarBtn.disabled = true;
+  const { actor, token } = resolvePromptActor(flags);
+  if (!actor) {
+    ui.notifications.warn("O personagem deste aviso não está disponível.");
+    return;
+  }
+  if (!canActOn(actor)) {
+    ui.notifications.warn("Você não é dono deste personagem.");
+    return;
   }
 
-  const effectId = flags.effectId;
-  const tokenId = flags.tokenId;
-  const token = canvas.tokens.get(tokenId);
-  const actor = token?.actor ?? game.actors.get(flags.actorId);
-  if (!actor) return;
-
-  // Botão: Apagar (remove condição)
-  if (apagarBtn) {
-    apagarBtn.addEventListener("click", async () => {
-      disableButtons();
-      try {
-        const effectStillExists = actor.effects.get(effectId);
-        if (effectStillExists) {
-          await actor.deleteEmbeddedDocuments("ActiveEffect", [effectId]);
-        }
-
-        await ChatMessage.create({
-          content: `<span class="t20-status-msg success"><i class="fas fa-fire"></i> <b>${message.speaker.alias}</b> apagou as chamas!</span>`,
-          speaker: ChatMessage.getSpeaker({ actor }),
-        });
-      } catch (err) {
-        console.error("T20 | Erro ao remover Em Chamas:", err);
-        ui.notifications.error(`Erro ao apagar chamas: ${err.message}`);
-      }
-    }, { once: true });
-  }
-
-  // Botão: Não Apagar (apenas registra que ainda está em chamas)
-  if (naoApagarBtn) {
-    naoApagarBtn.addEventListener("click", async () => {
-      disableButtons();
-      try {
-        const tokenId = flags.tokenId;
-        const token = canvas.tokens.get(tokenId);
-        const name = token?.name ?? message.speaker.alias;
-
-        await ChatMessage.create({
-          content: `<span class="t20-status-msg damage"><i class="fas fa-fire"></i> <b>${name}</b> ainda está em chamas.</span>`,
-          speaker: ChatMessage.getSpeaker({ actor }),
-        });
-      } catch (err) {
-        console.error("T20 | Erro ao registrar chamas:", err);
-        ui.notifications.error(`Erro: ${err.message}`);
-      }
-    }, { once: true });
-  }
-}
-
-/**
- * Sangrando: botão "Rolar Teste de Constituição"
- */
-function renderSangrandoButtons(message, html, flags) {
-  const testBtn = html.querySelector('[data-action="rolar-constituicao"]');
-  if (!testBtn) return;
-
-  function disableButtons() {
-    testBtn.disabled = true;
-  }
-
-  const tokenId = flags.tokenId;
-  const token = canvas.tokens.get(tokenId);
-  const actor = token?.actor ?? game.actors.get(flags.actorId);
-  if (!actor) return;
-
-  testBtn.addEventListener("click", async () => {
-    disableButtons();
-    try {
-      // Rola teste de Constituição (CD 15)
-      const con = Number(actor.system?.atributos?.con?.value ?? 0);
-      const sign = con >= 0 ? `+${con}` : `${con}`;
-      const testRoll = new Roll(`1d20${sign}`);
-      await testRoll.evaluate();
-
-      const total = testRoll.total;
-      const cd = 15;
-      const success = total >= cd;
-
-      if (success) {
-        // Busca efeito de sangrando atual — o effectId da flag pode ter expirado
-        // se o sistema T20 já processou o turno nativamente
-        const sangrandoEffect = actor.effects.find((e) =>
-          e.statuses?.has(CONDITION_STATUS_IDS.sangrando),
-        );
-        if (sangrandoEffect) {
-          await actor.deleteEmbeddedDocuments("ActiveEffect", [sangrandoEffect.id]);
-        }
-
-        await ChatMessage.create({
-          content: `<span class="t20-status-msg success"><i class="fas fa-heart-pulse"></i> <b>${message.speaker.alias}</b> conseguiu estancar o sangramento! (${total} vs CD ${cd})</span>`,
-          speaker: ChatMessage.getSpeaker({ actor }),
-          rolls: [testRoll],
-        });
-      } else {
-        // Falha: só reporta — o sistema T20 já aplica 1d6 de perda nativamente
-        await ChatMessage.create({
-          content: `<span class="t20-status-msg damage"><i class="fas fa-droplet"></i> <b>${message.speaker.alias}</b> continua sangrando! (${total} vs CD ${cd})</span>`,
-          speaker: ChatMessage.getSpeaker({ actor }),
-          rolls: [testRoll],
-        });
-      }
-    } catch (err) {
-      console.error("T20 | Erro ao rolar teste de Constituição:", err);
-      ui.notifications.error(`Erro ao rolar teste: ${err.message}`);
+  const state = promptState(message, flags, actor);
+  if (state.blocked) {
+    if (!game.user.isGM || !state.effect) {
+      ui.notifications.warn(state.reason);
+      setDisabled(true);
+      return;
     }
-  }, { once: true });
-}
+    const redo = await foundry.applications.api.DialogV2.confirm({
+      window: { title: "Refazer aviso de condição" },
+      content: `<p>${state.reason}</p><p>Rolar de novo mesmo assim?</p>`,
+    });
+    if (!redo) return;
+  }
 
-/**
- * Teste de Morte: botão que executa a macro "Sangrando" do sistema T20.
- * Aparece quando o ator está sangrando com 0 PV ou menos.
- */
-function renderTesteMorteButton(message, html, flags) {
-  const btn = html.querySelector('[data-action="executar-teste-morte"]');
-  if (!btn) return;
-
-  const actorId = flags.actorId;
-  const tokenId = flags.tokenId;
-
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    try {
-      const token = canvas.tokens.get(tokenId);
-      const actor = game.actors.get(actorId);
-
-      // Busca macro "Sangrando" (teste de morte do sistema T20)
-      const macro =
-        game.macros.getName("Sangrando") ??
-        game.macros.find((m) => normalizeText(m.name) === "sangrando");
-
-      if (!macro) {
-        ui.notifications.warn(
-          'Macro "Sangrando" não encontrada. Execute o Teste de Morte manualmente.',
-        );
-        btn.disabled = false;
-        return;
-      }
-
-      await macro.execute({ actor, token: token?.document ?? token });
-    } catch (err) {
-      console.error("T20 | Erro ao executar Teste de Morte:", err);
-      ui.notifications.error(`Erro ao executar Teste de Morte: ${err.message}`);
-      btn.disabled = false;
+  const key = promptKey(message, flags);
+  const { effect } = state;
+  busyPrompts.add(message.id);
+  setDisabled(true);
+  let resolved = false;
+  try {
+    // Marca antes de rolar: outro navegador que clicar em seguida já
+    // encontra o prompt resolvido.
+    if (handler.markResolved) await effect.setFlag(MOD, RESOLVED_FLAG, key);
+    const actorName = token?.name ?? message.speaker?.alias ?? actor.name;
+    await handler.run({ actor, token, effect, actorName, flags });
+    resolved = true;
+  } catch (err) {
+    console.error(`T20 | Erro no aviso de condição (${handler.action}):`, err);
+    ui.notifications.error(`Não foi possível executar: ${err.message}`);
+    // Deixa tentar de novo se nada foi rolado.
+    if (handler.markResolved && actor.effects.get(effect.id)) {
+      await effect.unsetFlag(MOD, RESOLVED_FLAG).catch(() => {});
     }
-  }, { once: true });
-}
-
-/**
- * Confuso: botão "Rolar 1d6 (Confusão)"
- */
-function renderConfusoButtons(message, html, flags) {
-  const rolarBtn = html.querySelector('[data-action="rolar-confusao"]');
-  if (!rolarBtn) return;
-
-  const tokenId = flags.tokenId;
-  const effectId = flags.effectId;
-  const token = canvas.tokens.get(tokenId);
-  const actor = token?.actor ?? game.actors.get(flags.actorId);
-  if (!actor) return;
-
-  const actorName = message.speaker?.alias ?? actor.name;
-
-  rolarBtn.addEventListener("click", async () => {
-    rolarBtn.disabled = true;
-    try {
-      await executeConfusoRoll(actor, { id: effectId }, actorName);
-    } catch (err) {
-      console.error("T20 | Erro ao rolar Confusão:", err);
-      ui.notifications.error(`Erro ao rolar Confusão: ${err.message}`);
-    }
-  }, { once: true });
+  } finally {
+    busyPrompts.delete(message.id);
+    // Jogador: prompt resolvido fica travado (a marca no efeito mantém
+    // isso no re-render). GM: botão volta, refazer pede confirmação.
+    if (game.user.isGM || !resolved) setDisabled(false);
+  }
 }

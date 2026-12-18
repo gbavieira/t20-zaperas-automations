@@ -4,6 +4,30 @@ Todas as mudanças notáveis do módulo são documentadas aqui.
 
 ---
 
+## [Não lançado]
+
+Condições de Combate revisadas a partir do feedback de santos.gabriel no
+Discord, que mandou um complemento testado em mesa com estas correções.
+
+### Corrigido
+
+- **Jogadores não conseguiam clicar nos prompts.** Só o GM podia resolver Em
+  Chamas, Sangrando, Confuso e Teste de Morte, mesmo com o prompt público. Agora
+  o GM e o dono do personagem podem clicar; a permissão é checada também no clique.
+- **Sangrando não rolava a perda na falha.** O teste de Constituição saía, mas o
+  1d6 de perda que este CHANGELOG prometia desde a 0.4.0 não. Agora rola no
+  chat, sem descontar PV.
+- **Em Chamas na ordem errada.** O dano de fogo vem no início do turno e apagar
+  só evita os próximos, mas o prompt tratava "Apagar" como forma de não tomar
+  dano e "Não apagar" não rolava nada. Agora o 1d6 de fogo é rolado ao criar o
+  aviso (respeitando o modo privado) e o prompt só tem "Apagar (ação padrão)".
+- **Teste de Morte pegava o ator base.** Com token não vinculado a macro recebia
+  o ator errado. Agora usa o ator do token.
+- **Botão voltava a funcionar depois de F5.** A trava era só no DOM. Agora cada
+  prompt resolve uma vez por turno, com a marca gravada no próprio efeito, o que
+  vale em todos os navegadores. Prompts de turnos anteriores ficam travados. O
+  GM pode refazer um prompt já resolvido depois de confirmar.
+
 ## [0.5.0] — 2026-09-01
 
 Compatibilidade com Foundry v14 / Tormenta20 1.6, mantendo o suporte a
