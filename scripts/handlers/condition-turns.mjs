@@ -28,7 +28,7 @@ import { unwrapHtml } from "../utils/dom.mjs";
 import { getCurrentTurnActor } from "../utils/combat.mjs";
 import { normalizeText } from "../utils/text.mjs";
 import { moduleFlags } from "../utils/flags.mjs";
-import { renderTpl } from "../compat.mjs";
+import { renderTpl, rollVisibility } from "../compat.mjs";
 
 // ── Tabela de efeitos para Confuso ───────────────────────────
 const CONFUSO_EFFECTS = {
@@ -203,7 +203,8 @@ export async function handleConditionTurns(combat, data, _options, userId) {
  * Durante o turno pode gastar uma ação padrão para apagar as chamas.
  *
  * O dano é rolado aqui, no mesmo fluxo que cria o aviso, com a mesma
- * visibilidade do prompt. Não desconta PV.
+ * visibilidade do prompt (`rollVisibility` cuida da diferença V13/V14).
+ * Não desconta PV.
  */
 async function processEmChamas(actor, effect, actorName, tokenId, turnKey) {
   const token = canvas.tokens?.get(tokenId);
@@ -219,11 +220,7 @@ async function processEmChamas(actor, effect, actorName, tokenId, turnKey) {
         speaker,
         flavor: `Em Chamas — ${actorName} sofre dano de fogo no início do turno`,
       },
-      {
-        rollMode: showPublic
-          ? CONST.DICE_ROLL_MODES.PUBLIC
-          : CONST.DICE_ROLL_MODES.PRIVATE,
-      },
+      rollVisibility(showPublic),
     );
   } catch (err) {
     console.error("T20 | Erro ao rolar dano de Em Chamas:", err);
