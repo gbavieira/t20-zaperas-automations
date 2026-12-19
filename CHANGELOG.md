@@ -4,7 +4,7 @@ Todas as mudanças notáveis do módulo são documentadas aqui.
 
 ---
 
-## [Não lançado]
+## [0.5.1] — 2026-12-19
 
 Condições de Combate revisadas a partir do feedback de santos.gabriel no
 Discord, que mandou um complemento testado em mesa com estas correções.

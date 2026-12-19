@@ -34,7 +34,7 @@ jobs:
             module.json > module.json.tmp && mv module.json.tmp module.json
 
       - name: Create module.zip
-        run: zip -r module.zip . --exclude ".git/*" --exclude ".github/*" --exclude "node_modules/*" --exclude "src/*" --exclude "package*.json"
+        run: zip -r module.zip . --exclude ".git/*" --exclude ".github/*" --exclude "node_modules/*" --exclude "src/*" --exclude "tests/*" --exclude "package*.json"
 
       - name: Upload to release
         uses: ncipollo/release-action@v1
@@ -45,3 +45,32 @@ jobs:
           tag: ${{ github.event.release.tag_name }}
           name: ${{ github.event.release.name }}
           body: ${{ github.event.release.body }}
+
+      # Publica a versão no site do Foundry pela Package Release API.
+      # Precisa do secret FOUNDRY_RELEASE_TOKEN (o "Package Release Token" da
+      # página do pacote em foundryvtt.com, com o prefixo fvttp_).
+      # Roda depois do upload, porque o Foundry baixa o module.json da release.
+      - name: Publish to Foundry VTT
+        env:
+          FOUNDRY_RELEASE_TOKEN: ${{ secrets.FOUNDRY_RELEASE_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$FOUNDRY_RELEASE_TOKEN" ]; then
+            echo "::error::Secret FOUNDRY_RELEASE_TOKEN não configurado; a versão não foi publicada no Foundry."
+            exit 1
+          fi
+          jq -n \
+            --arg id "$(jq -r .id module.json)" \
+            --arg version "${TAG#v}" \
+            --arg manifest "https://github.com/$REPO/releases/download/$TAG/module.json" \
+            --arg notes "https://github.com/$REPO/releases/tag/$TAG" \
+            --arg minimum "$(jq -r .compatibility.minimum module.json)" \
+            --arg verified "$(jq -r .compatibility.verified module.json)" \
+            '{id: $id, release: {version: $version, manifest: $manifest, notes: $notes,
+              compatibility: {minimum: $minimum, verified: $verified}}}' > foundry-release.json
+          cat foundry-release.json
+          curl --fail-with-body -sS -X POST "https://foundryvtt.com/_api/packages/release_version/" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: $FOUNDRY_RELEASE_TOKEN" \
+            --data @foundry-release.json

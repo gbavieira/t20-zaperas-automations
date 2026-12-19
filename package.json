@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "t20-zaperas-automations",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "T20 Zapera's Automations — módulo de automações para Tormenta20",
   "scripts": {
     "pack": "fvtt package pack -n zaperas-macros --in src/packs/zaperas-macros --out packs",
