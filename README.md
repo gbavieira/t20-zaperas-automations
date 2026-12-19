@@ -269,8 +269,8 @@ mudam o comportamento visível:
 
 | Condição      | Efeito                                                                                                                                  |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| **Em Chamas** | Pergunta se o personagem gasta uma ação padrão para apagar. Se sim → remove condição. Se não → rola 1d6 de dano de fogo automaticamente |
-| **Sangrando** | Mostra prompt para rolar teste de Constituição (CD 15). Se passar → remove condição. Se falhar → rola 1d6 de dano de perda              |
+| **Em Chamas** | Rola 1d6 de dano de fogo no início do turno e oferece apagar as chamas com uma ação padrão. Apagar → remove a condição                  |
+| **Sangrando** | Mostra prompt para rolar teste de Constituição (CD 15). Se passar → remove condição. Se falhar → rola 1d6 de perda de PV                |
 | **Confuso**   | Rola 1d6 automaticamente. Resultado 1–5 → posta mensagem com efeito. Resultado 6 → remove condição e age normalmente                    |
 
 **Configurações:**
@@ -282,9 +282,13 @@ mudam o comportamento visível:
 
 - Aplique qualquer uma das três condições em um token (via ficha ou efeito)
 - No início do turno do personagem em combate, o módulo:
-  - **Em Chamas**: cria um prompt com botões "Apagar" ou "Não Apagar"
+  - **Em Chamas**: rola o 1d6 de fogo e cria um prompt com o botão "Apagar (ação padrão)"
   - **Sangrando**: cria um prompt com botão "Rolar Constituição"
   - **Confuso**: rola automaticamente e posta o resultado no chat
+- O mestre e o dono do personagem podem clicar nos prompts. Cada prompt resolve uma vez por turno; o mestre pode refazer depois de confirmar
+- O dano de fogo e a perda de PV saem só no chat: o PV não é descontado
+
+> Obrigado ao **santos.gabriel**, que encontrou e relatou os problemas corrigidos nesta automação.
 
 **Tabela de Confuso (1d6):**
 

@@ -48,6 +48,26 @@ export function isV14() {
 /** Expiry nativo de efeito sustentado no Tormenta20 1.6+. */
 export const SUSTAIN_EXPIRY = "sustainEnd";
 
+// ── Visibilidade de rolagens ─────────────────────────────────
+
+/**
+ * Opções de `Roll#toMessage` para uma rolagem pública ou só do mestre.
+ *
+ * V14: o "Roll Mode" virou modo de visibilidade da mensagem. A opção é
+ *      `messageMode`, com as chaves de `CONFIG.ChatMessage.modes`
+ *      ("public", "gm", ...). `rollMode` ainda é aceito até a V16, mas com
+ *      aviso de depreciação no console.
+ * V13: `rollMode` com os valores de `CONST.DICE_ROLL_MODES`.
+ *
+ * @param {boolean} isPublic  true → todos veem; false → só o mestre (e quem rolou)
+ * @returns {object}  segundo argumento de `Roll#toMessage`
+ */
+export function rollVisibility(isPublic) {
+  if (isV14()) return { messageMode: isPublic ? "public" : "gm" };
+  const modes = CONST.DICE_ROLL_MODES;
+  return { rollMode: isPublic ? modes.PUBLIC : modes.PRIVATE };
+}
+
 // ── Handlebars ───────────────────────────────────────────────
 
 /**

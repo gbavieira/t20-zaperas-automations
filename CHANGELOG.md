@@ -4,6 +4,45 @@ Todas as mudanças notáveis do módulo são documentadas aqui.
 
 ---
 
+## [Não lançado]
+
+Condições de Combate revisadas a partir do feedback de santos.gabriel no
+Discord, que mandou um complemento testado em mesa com estas correções.
+Obrigado, santos.gabriel, por encontrar e relatar esses problemas!
+
+### Corrigido
+
+- **Jogadores não conseguiam clicar nos prompts.** Só o GM podia resolver Em
+  Chamas, Sangrando, Confuso e Teste de Morte, mesmo com o prompt público. Agora
+  o GM e o dono do personagem podem clicar; a permissão é checada também no clique.
+- **Sangrando não rolava a perda na falha.** O teste de Constituição saía, mas o
+  1d6 de perda que este CHANGELOG prometia desde a 0.4.0 não. Agora rola no
+  chat, sem descontar PV.
+- **Em Chamas na ordem errada.** O dano de fogo vem no início do turno e apagar
+  só evita os próximos, mas o prompt tratava "Apagar" como forma de não tomar
+  dano e "Não apagar" não rolava nada. Agora o 1d6 de fogo é rolado ao criar o
+  aviso (respeitando o modo privado) e o prompt só tem "Apagar (ação padrão)".
+- **Teste de Morte pegava o ator base.** Com token não vinculado a macro recebia
+  o ator errado. Agora usa o ator do token.
+- **Botão voltava a funcionar depois de F5.** A trava era só no DOM. Agora cada
+  prompt resolve uma vez por turno, com a marca gravada no próprio efeito, o que
+  vale em todos os navegadores. Prompts de turnos anteriores ficam travados. O
+  GM pode refazer um prompt já resolvido depois de confirmar.
+- **Em Chamas rolava o fogo de novo ao voltar o turno.** Agora rola uma vez por
+  turno, mesmo que o GM volte e avance.
+- **Prompt travava quando a iniciativa mudava no meio do turno.** O turno passou
+  a ser identificado pelo combatente da vez, não pelo índice na ordem.
+- **Ator errado com o GM em outra cena.** O prompt guarda o token do combate e
+  acha o ator certo mesmo com outra cena aberta.
+- **Prompts postados antes desta versão** ficam travados para jogadores; o GM
+  pode refazer.
+- **Foundry V14:** a rolagem de fogo usa `messageMode` (o `rollMode` da V13 só
+  vale até a V16, com aviso de depreciação).
+
+### Interno
+
+- Testes em Node puro para as Condições de Combate: `npm test`.
+
 ## [0.5.0] — 2026-09-01
 
 Compatibilidade com Foundry v14 / Tormenta20 1.6, mantendo o suporte a
