@@ -3,6 +3,14 @@ name: Release
 on:
   release:
     types: [published]
+  # Reenvia só a versão ao Foundry, sem criar release nem refazer o zip.
+  # Use quando a versão precisar ser recriada no site (Actions → Release →
+  # Run workflow, informando a tag, ex.: v0.5.1).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release já publicada (ex.: v0.5.1)"
+        required: true
 
 permissions:
   contents: write
@@ -23,6 +31,7 @@ jobs:
         run: node scripts/compat-lint.mjs
 
       - name: Update module.json fields
+        if: github.event_name == 'release'
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           jq \
@@ -34,9 +43,11 @@ jobs:
             module.json > module.json.tmp && mv module.json.tmp module.json
 
       - name: Create module.zip
+        if: github.event_name == 'release'
         run: zip -r module.zip . --exclude ".git/*" --exclude ".github/*" --exclude "node_modules/*" --exclude "src/*" --exclude "tests/*" --exclude "package*.json"
 
       - name: Upload to release
+        if: github.event_name == 'release'
         uses: ncipollo/release-action@v1
         with:
           allowUpdates: true
@@ -50,19 +61,22 @@ jobs:
       # Precisa do secret FOUNDRY_RELEASE_TOKEN (o "Package Release Token" da
       # página do pacote em foundryvtt.com, com o prefixo fvttp_).
       # Roda depois do upload, porque o Foundry baixa o module.json da release.
+      # A versão vai ao site com o "v" (v0.5.1), como as anteriores; o
+      # "version" do module.json continua sem (0.5.1).
       - name: Publish to Foundry VTT
         env:
           FOUNDRY_RELEASE_TOKEN: ${{ secrets.FOUNDRY_RELEASE_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
           REPO: ${{ github.repository }}
         run: |
           if [ -z "$FOUNDRY_RELEASE_TOKEN" ]; then
             echo "::error::Secret FOUNDRY_RELEASE_TOKEN não configurado; a versão não foi publicada no Foundry."
             exit 1
           fi
+          TAG="v${TAG#v}"
           jq -n \
             --arg id "$(jq -r .id module.json)" \
-            --arg version "${TAG#v}" \
+            --arg version "$TAG" \
             --arg manifest "https://github.com/$REPO/releases/download/$TAG/module.json" \
             --arg notes "https://github.com/$REPO/releases/tag/$TAG" \
             --arg minimum "$(jq -r .compatibility.minimum module.json)" \
