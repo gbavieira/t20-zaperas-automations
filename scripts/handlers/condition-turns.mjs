@@ -18,7 +18,9 @@
    Cada prompt resolve uma vez por turno. A marca fica gravada no
    próprio ActiveEffect (que o dono do ator pode atualizar), então
    sobrevive a re-render e F5 e vale em todos os navegadores. O GM
-   pode refazer um prompt já resolvido depois de confirmar.
+   pode refazer um prompt já resolvido depois de confirmar. Avisos de
+   turnos anteriores, e os postados antes desta versão (sem turnKey),
+   ficam travados para jogadores.
 
    O dano (fogo e perda) só é rolado no chat — o PV não é descontado.
    ============================================================ */
@@ -59,23 +61,46 @@ const RESOLVED_FLAG = "conditionTurnResolved";
 /** Prompts com rolagem em andamento neste cliente (evita clique duplo). */
 const busyPrompts = new Set();
 
+/**
+ * Último turno em que cada efeito de Em Chamas rolou fogo, para não rolar
+ * de novo quando o mestre volta e avança o turno.
+ * shortcut: memória deste cliente. Se um cliente avança e outro volta o
+ * mesmo turno, o fogo pode sair duas vezes. Gravar no efeito exigiria que
+ * quem avança o turno fosse dono do ator, o que não vale para NPCs.
+ */
+const fireRolledAt = new Map();
+
+const TPL_DIR = "modules/t20-zaperas-automations/templates/condition-turns";
+
 // ── Helpers ──────────────────────────────────────────────────
 
 /**
- * Chave do turno atual de um combate: "combatId:round:turn".
+ * Chave do turno atual de um combate: "combatId:round:combatantId".
+ * Usa o combatente, e não o índice do turno: o Foundry muda o índice
+ * quando alguém entra no combate ou rola iniciativa, mantendo a vez
+ * com o mesmo combatente.
  * @param {Combat} combat
  * @returns {string}
  */
 function turnKeyOf(combat) {
-  return `${combat.id}:${combat.round}:${combat.turn}`;
+  return `${combat.id}:${combat.round}:${combat.combatant?.id ?? combat.turn}`;
 }
 
 /**
  * Resolve o ator do prompt. Prefere o ator do token, que é o certo
  * para tokens não vinculados; cai para o ator base.
+ *
+ * O token é buscado pelo UUID gravado no prompt, que acha o token na
+ * cena do combate mesmo com quem clica olhando outra cena. Prompts
+ * antigos só têm tokenId: aí vale a cena aberta.
+ *
+ * @returns {{actor: Actor|null, token: TokenDocument|null}}
  */
 function resolvePromptActor(flags) {
-  const token = canvas.tokens?.get(flags.tokenId) ?? null;
+  const token =
+    (flags.tokenUuid && foundry.utils.fromUuidSync(flags.tokenUuid)) ||
+    canvas.tokens?.get(flags.tokenId)?.document ||
+    null;
   const actor = token?.actor ?? game.actors.get(flags.actorId) ?? null;
   return { actor, token };
 }
@@ -122,12 +147,15 @@ function promptState(message, flags, actor) {
     }
   }
 
-  if (flags.turnKey) {
-    const combatId = flags.turnKey.split(":")[0];
-    const combat = game.combats?.get(combatId);
-    if (!combat?.started || turnKeyOf(combat) !== flags.turnKey) {
-      return { blocked: true, reason: "Este aviso é de um turno anterior.", effect };
-    }
+  // Prompt postado antes desta versão: não dá para saber de que turno é.
+  if (!flags.turnKey) {
+    return { blocked: true, reason: "Este aviso é de uma versão anterior do módulo.", effect };
+  }
+
+  const combatId = flags.turnKey.split(":")[0];
+  const combat = game.combats?.get(combatId);
+  if (!combat?.started || turnKeyOf(combat) !== flags.turnKey) {
+    return { blocked: true, reason: "Este aviso é de um turno anterior.", effect };
   }
 
   if (effect.flags?.[MOD]?.[RESOLVED_FLAG] === promptKey(message, flags)) {
@@ -158,11 +186,16 @@ function promptWhisper() {
 export async function handleConditionTurns(combat, data, _options, userId) {
   const ctx = getCurrentTurnActor(combat, data, userId);
   if (!ctx) return;
-  const { actor, tokenId } = ctx;
+  const { actor, tokenId, combatant } = ctx;
 
   const token = canvas.tokens?.get(tokenId);
-  const actorName = token?.name ?? actor.name;
-  const turnKey = turnKeyOf(combat);
+  const turn = {
+    actor,
+    tokenId,
+    tokenUuid: combatant.token?.uuid ?? null,
+    actorName: token?.name ?? actor.name,
+    turnKey: turnKeyOf(combat),
+  };
 
   // Processa cada efeito ativo, coletando por statusId
   const processedStatuses = new Set();
@@ -172,7 +205,7 @@ export async function handleConditionTurns(combat, data, _options, userId) {
       if (status === CONDITION_STATUS_IDS.emchamas) {
         if (!processedStatuses.has(status)) {
           processedStatuses.add(status);
-          await processEmChamas(actor, effect, actorName, tokenId, turnKey);
+          await processEmChamas(turn, effect);
         }
       } else if (status === CONDITION_STATUS_IDS.sangrando) {
         const currentPV = Number(actor.system?.attributes?.pv?.value ?? 0);
@@ -180,15 +213,15 @@ export async function handleConditionTurns(combat, data, _options, userId) {
           // Com 0 PV: posta botão de morte uma única vez, ignora stacks adicionais
           if (!processedStatuses.has(status)) {
             processedStatuses.add(status);
-            await processSangrando(actor, effect, actorName, tokenId, turnKey);
+            await processSangrando(turn, effect);
           }
         } else {
           // PV normal: processa cada stack de sangrando individualmente
-          await processSangrando(actor, effect, actorName, tokenId, turnKey);
+          await processSangrando(turn, effect);
         }
       } else if (status === CONDITION_STATUS_IDS.confuso) {
         if (!processedStatuses.has(status)) {
-          await processConfuso(actor, effect, actorName, tokenId, turnKey);
+          await processConfuso(turn, effect);
           processedStatuses.add(status);
         }
       }
@@ -199,143 +232,103 @@ export async function handleConditionTurns(combat, data, _options, userId) {
 // ── Processadores de condições ───────────────────────────────
 
 /**
- * Em Chamas: no início do turno o personagem sofre 1d6 de fogo.
- * Durante o turno pode gastar uma ação padrão para apagar as chamas.
+ * Posta um prompt de condição no chat, com as flags que os botões leem.
  *
- * O dano é rolado aqui, no mesmo fluxo que cria o aviso, com a mesma
- * visibilidade do prompt (`rollVisibility` cuida da diferença V13/V14).
- * Não desconta PV.
+ * @param {string} type      valor de CONDITION_TURNS_FLAG
+ * @param {string} template  nome do .hbs em templates/condition-turns
+ * @param {object} turn      dados do turno montados em handleConditionTurns
+ * @param {ActiveEffect} effect
+ * @param {object} [speaker]
  */
-async function processEmChamas(actor, effect, actorName, tokenId, turnKey) {
-  const token = canvas.tokens?.get(tokenId);
-  if (!token) return;
-
-  const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
-  const speaker = ChatMessage.getSpeaker({ actor, token: token.document });
-
-  try {
-    const fireRoll = await new Roll("1d6[fogo]").evaluate();
-    await fireRoll.toMessage(
-      {
-        speaker,
-        flavor: `Em Chamas — ${actorName} sofre dano de fogo no início do turno`,
-      },
-      rollVisibility(showPublic),
-    );
-  } catch (err) {
-    console.error("T20 | Erro ao rolar dano de Em Chamas:", err);
-  }
-
-  const content = await renderTpl(
-    "modules/t20-zaperas-automations/templates/condition-turns/em-chamas.hbs",
-    {
-      actorName,
-      promptClass: "t20-em-chamas-prompt",
-    },
-  );
+async function postPrompt(type, template, turn, effect, speaker) {
+  const { actor, actorName, tokenId, tokenUuid, turnKey } = turn;
+  const content = await renderTpl(`${TPL_DIR}/${template}.hbs`, {
+    actorName,
+    actorId: actor.id,
+    tokenId,
+    effectId: effect.id,
+    promptClass: `t20-${template}-prompt`,
+  });
 
   await ChatMessage.create({
     content,
-    speaker,
+    speaker: speaker ?? ChatMessage.getSpeaker({ actor }),
     whisper: promptWhisper(),
     flags: {
       [MOD]: {
-        [CONDITION_TURNS_FLAG]: "emchamas",
+        [CONDITION_TURNS_FLAG]: type,
         actorId: actor.id,
         tokenId,
+        tokenUuid,
         effectId: effect.id,
         turnKey,
       },
     },
   });
+}
+
+/**
+ * Em Chamas: no início do turno o personagem sofre 1d6 de fogo.
+ * Durante o turno pode gastar uma ação padrão para apagar as chamas.
+ *
+ * O dano é rolado aqui, no mesmo fluxo que cria o aviso, com a mesma
+ * visibilidade do prompt (`rollVisibility` cuida da diferença V13/V14).
+ * Rola uma vez por turno, mesmo que o mestre volte e avance o turno.
+ * Não desconta PV.
+ */
+async function processEmChamas(turn, effect) {
+  const { actor, actorName, tokenId, turnKey } = turn;
+  const token = canvas.tokens?.get(tokenId);
+  if (!token) return;
+
+  const speaker = ChatMessage.getSpeaker({ actor, token: token.document });
+
+  if (fireRolledAt.get(effect.id) !== turnKey) {
+    fireRolledAt.set(effect.id, turnKey);
+    const showPublic = game.settings.get(MOD, "conditionTurnsPublic") ?? false;
+    try {
+      const fireRoll = await new Roll("1d6[fogo]").evaluate();
+      await fireRoll.toMessage(
+        {
+          speaker,
+          flavor: `Em Chamas — ${actorName} sofre dano de fogo no início do turno`,
+        },
+        rollVisibility(showPublic),
+      );
+    } catch (err) {
+      console.error("T20 | Erro ao rolar dano de Em Chamas:", err);
+    }
+  }
+
+  await postPrompt("emchamas", "em-chamas", turn, effect, speaker);
 }
 
 /**
  * Sangrando: pede o teste de Constituição (CD 15).
  * - Sucesso (≥15) → remove a condição
  * - Falha (<15) → rola 1d6 de perda de PV
+ * Com 0 PV ou menos, pede o Teste de Morte (macro "Sangrando" do sistema).
  *
  * Múltiplos stacks geram múltiplos prompts.
  */
-async function processSangrando(actor, effect, actorName, tokenId, turnKey) {
-  const token = canvas.tokens?.get(tokenId);
+async function processSangrando(turn, effect) {
+  const token = canvas.tokens?.get(turn.tokenId);
   if (!token) return;
 
-  // Com 0 PV ou menos: postar botão no chat para executar macro "Sangrando" do sistema
-  const currentPV = Number(actor.system?.attributes?.pv?.value ?? 0);
+  const currentPV = Number(turn.actor.system?.attributes?.pv?.value ?? 0);
   if (currentPV <= 0) {
-    const deathContent = await renderTpl(
-      "modules/t20-zaperas-automations/templates/condition-turns/teste-morte.hbs",
-      { actorName, actorId: actor.id, tokenId },
-    );
-    await ChatMessage.create({
-      content: deathContent,
-      speaker: ChatMessage.getSpeaker({ actor }),
-      whisper: promptWhisper(),
-      flags: {
-        [MOD]: {
-          [CONDITION_TURNS_FLAG]: "testeMorte",
-          actorId: actor.id,
-          tokenId,
-          effectId: effect.id,
-          turnKey,
-        },
-      },
-    });
+    await postPrompt("testeMorte", "teste-morte", turn, effect);
     return;
   }
-
-  const content = await renderTpl(
-    "modules/t20-zaperas-automations/templates/condition-turns/sangrando.hbs",
-    {
-      actorName,
-      promptClass: "t20-sangrando-prompt",
-    },
-  );
-
-  await ChatMessage.create({
-    content,
-    speaker: ChatMessage.getSpeaker({ actor }),
-    whisper: promptWhisper(),
-    flags: {
-      [MOD]: {
-        [CONDITION_TURNS_FLAG]: "sangrando",
-        actorId: actor.id,
-        tokenId,
-        effectId: effect.id,
-        turnKey,
-      },
-    },
-  });
+  await postPrompt("sangrando", "sangrando", turn, effect);
 }
 
 /**
  * Confuso: posta prompt no chat para rolar 1d6.
  * O botão executa a lógica de roll e aplica o efeito.
  */
-async function processConfuso(actor, effect, actorName, tokenId, turnKey) {
-  const content = await renderTpl(
-    "modules/t20-zaperas-automations/templates/condition-turns/confuso-prompt.hbs",
-    {
-      actorName,
-      promptClass: "t20-confuso-prompt",
-    },
-  );
-
-  await ChatMessage.create({
-    content,
-    speaker: ChatMessage.getSpeaker({ actor }),
-    whisper: promptWhisper(),
-    flags: {
-      [MOD]: {
-        [CONDITION_TURNS_FLAG]: "confuso",
-        actorId: actor.id,
-        tokenId,
-        effectId: effect.id,
-        turnKey,
-      },
-    },
-  });
+async function processConfuso(turn, effect) {
+  await postPrompt("confuso", "confuso-prompt", turn, effect);
 }
 
 // ── Ações dos botões ─────────────────────────────────────────
@@ -421,7 +414,7 @@ async function executarTesteMorte({ actor, token }) {
     );
   }
 
-  await macro.execute({ actor, token: token?.document ?? token });
+  await macro.execute({ actor, token });
 }
 
 /**
@@ -517,8 +510,12 @@ async function onPromptClick(message, flags, handler, setDisabled) {
   setDisabled(true);
   let resolved = false;
   try {
-    // Marca antes de rolar: outro navegador que clicar em seguida já
-    // encontra o prompt resolvido.
+    // Marca antes de rolar: outro navegador que clicar depois que a marca
+    // chegar encontra o prompt resolvido.
+    // shortcut: ler e gravar não é uma operação só. Se o GM e o dono clicam
+    // no mesmo instante, antes de a marca de um chegar ao outro, os dois
+    // rolam. O Foundry não tem gravação condicional; a saída seria passar
+    // toda resolução pelo GM via socket, o que não vale para uma mesa.
     if (handler.markResolved) await effect.setFlag(MOD, RESOLVED_FLAG, key);
     const actorName = token?.name ?? message.speaker?.alias ?? actor.name;
     await handler.run({ actor, token, effect, actorName, flags });

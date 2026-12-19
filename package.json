@@ -8,7 +8,8 @@
     "unpack": "fvtt package unpack -n zaperas-macros --in packs --out src/packs/zaperas-macros",
     "lint": "eslint scripts/",
     "lint:fix": "eslint scripts/ --fix",
-    "lint:compat": "node scripts/compat-lint.mjs"
+    "lint:compat": "node scripts/compat-lint.mjs",
+    "test": "node --test"
   },
   "devDependencies": {
     "@foundryvtt/foundryvtt-cli": "^3.0.0",

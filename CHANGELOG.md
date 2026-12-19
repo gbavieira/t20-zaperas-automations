@@ -27,6 +27,20 @@ Discord, que mandou um complemento testado em mesa com estas correções.
   prompt resolve uma vez por turno, com a marca gravada no próprio efeito, o que
   vale em todos os navegadores. Prompts de turnos anteriores ficam travados. O
   GM pode refazer um prompt já resolvido depois de confirmar.
+- **Em Chamas rolava o fogo de novo ao voltar o turno.** Agora rola uma vez por
+  turno, mesmo que o GM volte e avance.
+- **Prompt travava quando a iniciativa mudava no meio do turno.** O turno passou
+  a ser identificado pelo combatente da vez, não pelo índice na ordem.
+- **Ator errado com o GM em outra cena.** O prompt guarda o token do combate e
+  acha o ator certo mesmo com outra cena aberta.
+- **Prompts postados antes desta versão** ficam travados para jogadores; o GM
+  pode refazer.
+- **Foundry V14:** a rolagem de fogo usa `messageMode` (o `rollMode` da V13 só
+  vale até a V16, com aviso de depreciação).
+
+### Interno
+
+- Testes em Node puro para as Condições de Combate: `npm test`.
 
 ## [0.5.0] — 2026-09-01
 
